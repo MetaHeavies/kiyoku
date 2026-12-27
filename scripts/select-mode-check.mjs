@@ -65,6 +65,8 @@ export async function checkSelectMode(page, store) {
   // Bulk mark: one request, the selection clears, tiles show the mark.
   const chosen = [order[3], order[4], order[5]].sort();
   const width = () => bar.evaluate((el) => el.offsetWidth), wide = await width();
+  // Another system's font can round a button a pixel wider, which nobody sees.
+  const steady = async () => { const now = await width(); assert.ok(Math.abs(now - wide) <= 2, `the bar stays as wide: ${wide}, then ${now}`); };
   await press('Mark for deletion');
   await page.waitForFunction(() => document.querySelector('#select-live').textContent === 'Marked 3 images for deletion.');
   assert.deepEqual(marked(), chosen);
@@ -74,9 +76,9 @@ export async function checkSelectMode(page, store) {
 
   // With only marked images chosen the same button takes the mark off, and
   // with everything chosen the other one lets go. Neither moves the bar.
-  await page.locator(`.tile[data-id="${chosen[0]}"]`).click(); assert.deepEqual(await offered(), ['Add to collection', 'Unmark', 'Select all', 'Done']); assert.equal(await width(), wide);
+  await page.locator(`.tile[data-id="${chosen[0]}"]`).click(); assert.deepEqual(await offered(), ['Add to collection', 'Unmark', 'Select all', 'Done']); await steady();
   await page.locator(`.tile[data-id="${order[0]}"]`).click(); assert.ok((await offered()).includes('Mark for deletion'), 'one of them is not marked yet');
-  await press('Select all'); assert.equal(await count(), `${order.length} selected`); assert.ok((await offered()).includes('Select none')); assert.equal(await width(), wide);
+  await press('Select all'); assert.equal(await count(), `${order.length} selected`); assert.ok((await offered()).includes('Select none')); await steady();
   await press('Select none'); assert.equal(await count(), '0 selected'); assert.ok((await offered()).includes('Select all'));
 
   // Escape leaves select mode and strips the toggle semantics.
