@@ -4,7 +4,7 @@
 
 Bring thousands of images together in one beautiful, searchable library. Browse your existing folders, collect references for a mood board and give your AI agent a visual brief.
 
-**[Run Kiyoku locally for free](#run-kiyoku-locally)** with Node.js and your browser. No account or API key required. Prefer to skip the setup? The Mac app is the paid, ready-to-use version of Kiyoku.
+**[Run Kiyoku locally for free](#run-kiyoku-locally)** with Node.js and your browser. No account or API key required. Prefer to skip the setup? A paid, ready-to-use Mac app is on its way.
 
 ![Kiyoku with 32 images in a grid. The Library panel on the left lists the collections, and search runs along the top.](.github/images/library.webp)
 
