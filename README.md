@@ -60,7 +60,16 @@ It is a good guess, not a perfect one.
 Kiyoku supports the Model Context Protocol (MCP). Give a compatible agent a collection of references and it can use the images, the brief and your notes to guide its work.
 
 1. Switch on **Settings → Library → Let agents read collections**. It is off until you do.
-2. Copy the address shown there, and add it to your agent as an MCP server of the HTTP type. The agent has to run on this computer, and Kiyoku has to be running.
+2. Copy the address shown there, and add it to your agent as an MCP server of the HTTP type. The agent has to run on this computer, and Kiyoku has to be running. Many agents take a setting like this:
+
+   ```json
+   {
+     "mcpServers": {
+       "kiyoku": { "type": "http", "url": "http://localhost:3000/mcp" }
+     }
+   }
+   ```
+
 3. Try a prompt like one of these. Use the name of a collection in your library.
 
 > Read my “End of year report” collection. Use the brief and my notes to propose a layout for the opening spread of our year in review.
