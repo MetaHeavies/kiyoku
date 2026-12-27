@@ -78,15 +78,18 @@ async function checkSearch(page) {
   await page.evaluate((one) => Detail.open(one), id);
   await page.locator('#detail-info-toggle').click(); await page.locator('#detail-text-section summary').waitFor();
   assert.ok(await page.locator('#detail-text').isHidden(), 'closed until asked for');
-  // It folds open and shut through the heights between, and shut leaves nothing behind.
+  // It folds open and shut through the heights between, and shut leaves nothing
+  // behind. Slowed down, so a computer that draws few frames sees them too.
+  const slow = await page.addStyleTag({ content: 'details::details-content { transition-duration: 1.5s !important; }' });
   const fold = () => page.evaluate(async () => {
     const section = document.getElementById('detail-text-section'), heights = [section.offsetHeight], began = performance.now();
     section.querySelector('summary').click();
-    while (performance.now() - began < 500) { await new Promise(requestAnimationFrame); heights.push(section.offsetHeight); }
+    while (performance.now() - began < 2200) { await new Promise(requestAnimationFrame); heights.push(section.offsetHeight); }
     return heights;
   });
   const opening = await fold(), closing = await fold(), between = (heights) => heights.filter((h) => h > opening[0] && h < closing[0]).length;
-  assert.ok(between(opening) > 2 && between(closing) > 2, 'the text slides open and shut');
+  await slow.evaluate((el) => el.remove());
+  assert.ok(between(opening) > 2 && between(closing) > 2, `the text slides open and shut: ${between(opening)} and ${between(closing)} heights between`);
   assert.equal(closing.at(-1), opening[0], 'shut is as short as it began');
   await page.locator('#detail-text-section summary').focus(); await page.keyboard.press('Enter'); await page.locator('#detail-text').waitFor();
   assert.match(await page.locator('#detail-text').innerText(), /Zanzibar invoice\nTotal 42/);
