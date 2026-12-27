@@ -16,4 +16,12 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:browser
+      # One at a time: this machine is too small for several browsers at once,
+      # and then draws too few frames to check how things move.
+      - run: node scripts/setup-check.mjs
+      - run: node scripts/missing-check.mjs
+      - run: node scripts/agents-check.mjs
+      - run: node scripts/library-check.mjs
+      - run: node scripts/browser-check.mjs
+        env:
+          LIBRARY_APART: 1

@@ -12,9 +12,10 @@ import assert from 'node:assert/strict';
 import sharp from 'sharp';
 const appRoot = path.resolve(import.meta.dirname, '..');
 // The panels, dragging and messages have a library of their own, so they are
-// checked at the same time as everything here.
-const beside = spawn(process.execPath, [path.join(import.meta.dirname, 'library-check.mjs')], { stdio: 'inherit' });
-const besideDone = new Promise((resolve) => beside.once('exit', (code) => resolve(code)));
+// checked at the same time as everything here. A small computer draws too few
+// frames for that: with LIBRARY_APART set, library-check.mjs is run by itself.
+const beside = process.env.LIBRARY_APART ? null : spawn(process.execPath, [path.join(import.meta.dirname, 'library-check.mjs')], { stdio: 'inherit' });
+const besideDone = beside ? new Promise((resolve) => beside.once('exit', (code) => resolve(code))) : 0;
 const root = await mkdtemp(path.join(tmpdir(), 'kiyoku-browser-'));
 const fixture = createServer({ appRoot, paths: { collections: root, inbox: path.join(root, 'Inbox'), home: path.join(root, 'home') }, loadConfig: () => ({ collection: 'test' }), saveSettings() {}, capabilities: {} });
 await fixture.ready;
@@ -207,4 +208,4 @@ try {
   assert.equal((await page.evaluate(() => fetch('/api/state').then((res) => res.json()))).onboarded, true);
   assert.deepEqual(errors, []); assert.equal(await besideDone, 0, 'the library checks passed'); console.log('Browser checks passed: welcome walkthrough, add folder → Library settings, Details attributes and Save/Undo, search by every word, filters, Add to collection and scope, Inbox upload, export, rapid arrows/close, focus containment, reduced motion, select mode/mark/marked view, mobile bar and Details.');
   if (process.env.KEEP_BROWSER_ARTIFACTS) console.log(`Artifacts: ${root}`);
-} finally { beside.kill(); await browser.close(); await fixture.close(); server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); if (!process.env.KEEP_BROWSER_ARTIFACTS) await rm(root, { recursive: true, force: true }); }
+} finally { beside?.kill(); await browser.close(); await fixture.close(); server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); if (!process.env.KEEP_BROWSER_ARTIFACTS) await rm(root, { recursive: true, force: true }); }
