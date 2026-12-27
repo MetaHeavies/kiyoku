@@ -1,0 +1,41 @@
+// Apple's own image recognition, one JSON line per image as each is read.
+// Tags come from the preview and text from the original, which reads better.
+ObjC.import('Foundation');
+ObjC.import('Vision');
+
+const WATCHED = ['screenshot', 'people', 'adult', 'child'];
+const handler = (file) => $.VNImageRequestHandler.alloc.initWithURLOptions($.NSURL.fileURLWithPath(file), $());
+
+function tagsIn(preview) {
+  const request = $.VNClassifyImageRequest.alloc.init;
+  if (!handler(preview).performRequestsError($([request]), null)) throw new Error('The preview could not be read.');
+  const seen = {};
+  for (let i = 0; i < request.results.count; i++) {
+    const found = request.results.objectAtIndex(i), name = ObjC.unwrap(found.identifier);
+    if (WATCHED.includes(name)) seen[name] = found.confidence;
+  }
+  return seen;
+}
+
+function textIn(original) {
+  const request = $.VNRecognizeTextRequest.alloc.init;
+  request.recognitionLevel = 0; // accurate
+  if (request.respondsToSelector('setAutomaticallyDetectsLanguage:')) request.automaticallyDetectsLanguage = true;
+  if (!handler(original).performRequestsError($([request]), null)) throw new Error('The image could not be read.');
+  const lines = [];
+  for (let i = 0; i < request.results.count; i++) {
+    const best = request.results.objectAtIndex(i).topCandidates(1);
+    if (best.count) lines.push(ObjC.unwrap(best.objectAtIndex(0).string));
+  }
+  return lines.join('\n');
+}
+
+function run([list]) {
+  const out = $.NSFileHandle.fileHandleWithStandardOutput;
+  for (const { id, original, preview } of JSON.parse(list)) {
+    let line;
+    try { line = { id, seen: tagsIn(preview), text: textIn(original) }; }
+    catch (error) { line = { id, error: String(error.message ?? error) }; }
+    out.writeData($(`${JSON.stringify(line)}\n`).dataUsingEncoding($.NSUTF8StringEncoding));
+  }
+}

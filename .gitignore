@@ -1,0 +1,10 @@
+node_modules/
+.env
+.DS_Store
+
+# Per-install data: the library, its backups, saved settings and any saved
+# API key.
+collections/
+
+# Tool artefacts
+.playwright-mcp/
