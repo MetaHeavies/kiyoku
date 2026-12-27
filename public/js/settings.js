@@ -166,12 +166,13 @@
   // Off until switched on. The address is this app's own.
   function renderAgents() {
     $('agents-toggle').checked = snapshot.agents;
+    $('agents-library-toggle').checked = snapshot.agentsLibrary;
     $('agents-on').hidden = !snapshot.agents;
     $('agents-address').value = `${location.origin}/mcp`;
   }
-  $('agents-toggle').addEventListener('change', async () => {
+  for (const [id, field] of [['agents-toggle', 'agents'], ['agents-library-toggle', 'agentsLibrary']]) $(id).addEventListener('change', async () => {
     say('agents-status', '');
-    try { snapshot = await Api.saveSettings({ agents: $('agents-toggle').checked }); } catch (error) { say('agents-status', error.message); }
+    try { snapshot = await Api.saveSettings({ [field]: $(id).checked }); } catch (error) { say('agents-status', error.message); }
     renderAgents();
   });
   async function copy(text) {

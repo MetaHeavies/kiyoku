@@ -21,7 +21,7 @@ for (let i = 1; i < 30; i++) store.createCollection(`Set ${i}`);
 const server = fixture.app.listen(0, '127.0.0.1'); await new Promise((resolve) => server.once('listening', resolve));
 const url = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
-const ask = async () => (await (await fetch(`${url}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_collections', arguments: {} } }) })).text());
+const ask = async (name = 'list_collections', args = {}) => (await (await fetch(`${url}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).text());
 
 async function checkSwitch(page) {
   const toggle = page.locator('#agents-toggle'), address = page.locator('#agents-address');
@@ -29,6 +29,13 @@ async function checkSwitch(page) {
   await open(); assert.equal(await toggle.isChecked(), false); assert.ok(await address.isHidden()); assert.match(await ask(), /switched off/);
   await toggle.focus(); await page.keyboard.press('Space'); await address.waitFor(); assert.equal(await address.inputValue(), `${url}/mcp`); assert.match(await ask(), /Mood/);
   await address.scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(tmpdir(), 'kiyoku-agents-settings.png') });
+  const library = page.locator('#agents-library-toggle'); assert.equal(await library.isChecked(), false, 'the whole library stays closed'); assert.match(await ask('search_library', { query: 'png' }), /switched off/);
+  await library.focus(); await page.keyboard.press('Space'); await page.waitForFunction(() => Settings.snapshot().agentsLibrary); const found = [...(await ask('search_library', { query: 'png' })).matchAll(/id: ([\w-]+)/g)].map((m) => m[1]); assert.equal(found.length, 2);
+  await page.locator('#agents-address').scrollIntoViewIfNeeded(); await page.waitForTimeout(250);
+  await page.screenshot({ path: path.join(tmpdir(), 'kiyoku-agents-library.png') });
+  assert.match(await ask('create_collection', { name: 'Made by an agent', images: found }), /2 images/); await page.locator('#library-collections [data-scope]', { hasText: 'Made by an agent' }).waitFor({ state: 'attached' });
+  store.deleteCollection(store.collections.find(({ name }) => name === 'Made by an agent').id); await page.evaluate(() => App.refresh());
+  await library.click(); await page.waitForFunction(() => !Settings.snapshot().agentsLibrary); assert.match(await ask('search_library', { query: 'png' }), /switched off/);
   await page.locator('#agents-copy').click(); await page.locator('#agents-status', { hasText: 'Copied.' }).waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `${url}/mcp`);
   await page.reload(); await page.waitForFunction(() => window.App?.state.images.length === 2); await open(); await address.waitFor(); assert.equal(await toggle.isChecked(), true);

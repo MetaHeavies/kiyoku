@@ -19,9 +19,17 @@ test('agents are kept out until switched on, and other settings leave it alone',
   settings.update({ readOnMac: false }); assert.equal(settings.snapshot().agents, true);
 });
 
-async function library(t, { on = true } = {}) {
+test('searching the whole library has a switch of its own', () => {
+  const saved = [], config = {}, settings = createSettings({ saveSettings: (next) => saved.push(next) }, config);
+  assert.equal(settings.snapshot().agentsLibrary, false);
+  assert.throws(() => settings.update({ agentsLibrary: 1 })); assert.equal(settings.update({ agents: true }).agentsLibrary, false);
+  assert.equal(settings.update({ agentsLibrary: true }).agentsLibrary, true); assert.equal(saved.at(-1).agentsLibrary, true);
+  settings.update({ readOnMac: false }); assert.equal(settings.snapshot().agentsLibrary, true);
+});
+
+async function library(t, { on = true, whole = false } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'kiyoku-agents-')), folder = path.join(root, 'secret-place'); await mkdir(folder);
-  const app = createServer({ appRoot, paths: { collections: root, inbox: path.join(root, 'Inbox'), home: root }, loadConfig: () => ({ collection: 'test', agents: on }), saveSettings() {}, capabilities: {} }); await app.ready;
+  const app = createServer({ appRoot, paths: { collections: root, inbox: path.join(root, 'Inbox'), home: root }, loadConfig: () => ({ collection: 'test', agents: on, agentsLibrary: whole }), saveSettings() {}, capabilities: {} }); await app.ready;
   t.after(async () => { await app.close(); await rm(root, { recursive: true, force: true }); });
   await sharp({ create: { width: 3000, height: 2000, channels: 3, background: '#a33' } }).withExif({ IFD0: { Artist: 'Someone' }, IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '51/1 30/1 0/1' } }).jpeg().toFile(path.join(folder, 'red.jpg'));
   await sharp({ create: { width: 500, height: 900, channels: 3, background: '#33a' } }).png().toFile(path.join(folder, 'blue.png'));
@@ -114,4 +122,43 @@ test('an image with as many and as long notes as there can be still gives an ans
   const store = { collections: [{ name: 'Mood', imageIds: ['a'] }], images: [{ id: 'a', originalName: 'a.png' }], descriptions: {}, tagsOf: () => [], notesOf: () => Array.from({ length: 100 }, (_, i) => ({ x: 0, y: 0, text: `${i} `.padEnd(1000, 'x') })) };
   const tools = createAgents({ store, on: () => true, assets: { openFile: async () => null, assetFile: async () => null } });
   for (const { text } of [await tools.openCollection({ name: 'Mood' }), await tools.viewImage({ id: 'a' })]) { assert.ok(text.length < 50_000, `${text.length}`); assert.match(text, /Note 100, /); assert.match(text, /shortened/); }
+});
+
+test('without its own switch, an agent can neither search nor create', async (t) => {
+  for (const options of [{ on: true, whole: false }, { on: false, whole: true }]) {
+    const { app, tools, id } = await library(t, options), before = JSON.stringify(app.store.cache);
+    for (const answer of [await tools.searchLibrary({ query: 'blue' }), await tools.createCollection({ name: 'New', images: [id('blue.png')] }), await tools.viewImage({ id: id('blue.png') })]) { assert.ok(answer.failed && !answer.image); assert.ok(!/blue\.png/.test(answer.text)); }
+    assert.equal(JSON.stringify(app.store.cache), before);
+  }
+});
+
+test('a search finds what the app finds, best first, and says when it is only the closest', async (t) => {
+  const { app, root, tools, id } = await library(t, { whole: true });
+  app.store.addTag('fabric', [id('blue.png')]);
+  const found = async (input) => { const { text, failed } = await tools.searchLibrary(input); assert.ok(!failed, text); assert.ok(!text.includes(root) && !text.includes('secret-place')); return { text, ids: [...text.matchAll(/^\d+\. .*id: (\S+)$/gm)].map((m) => m[1]) }; };
+  assert.deepEqual((await found({ query: 'Fabrics' })).ids, [id('blue.png'), id('red.jpg')], 'a tag comes before a note');
+  assert.deepEqual((await found({ query: 'love fabric' })).ids, [id('red.jpg')]);
+  const near = await found({ query: 'fabric spaceship' }); assert.equal(near.ids.length, 2); assert.match(near.text, /closest/i);
+  assert.match((await found({ query: 'spaceship' })).text, /No images/);
+  app.store.ruleOut('fabric', [id('red.jpg')]); assert.deepEqual((await found({ query: 'fabric' })).ids, [id('blue.png')], 'what a person ruled out stays out');
+  assert.ok((await tools.viewImage({ id: id('blue.png') })).image, 'and any image can be looked at');
+});
+
+test('dates narrow a search, also without words', async () => {
+  const images = [2024, 2025, 2026].map((year) => ({ id: `y${year}`, originalName: `${year}.png`, addedAt: '2026-12-27T00:00:00Z', metadata: { modifiedAt: `${year}-06-01T10:00:00Z` } }));
+  const store = { collections: [], images, descriptions: {}, tagsOf: () => [], notesOf: () => [], cache: { readings: {}, ruledOut: {}, sources: [] } };
+  const tools = createAgents({ store, on: () => true, whole: () => true }), ids = async (input) => [...(await tools.searchLibrary(input)).text.matchAll(/id: (\w+)/g)].map((m) => m[1]);
+  assert.deepEqual(await ids({ after: '2025-06-01' }), ['y2026', 'y2025']); assert.deepEqual(await ids({ after: '2025-01-01', before: '2025-12-31' }), ['y2025']);
+  assert.deepEqual(await ids({ query: '2024', after: '2025-01-01' }), []);
+  assert.ok((await tools.searchLibrary({})).failed, 'nothing asked, nothing given');
+});
+
+test('a collection an agent creates is an ordinary one, and nothing else changes', async (t) => {
+  const { app, tools, id, mood } = await library(t, { whole: true }), heard = []; app.events.subscribe((type) => heard.push(type));
+  const both = [id('red.jpg'), id('blue.png')], made = await tools.createCollection({ name: '  Year in   review ', images: [...both, both[0]] });
+  assert.ok(!made.failed, made.text); assert.match(made.text, /Year in review.*2 images/);
+  const one = app.store.collections.find(({ name }) => name === 'Year in review'); assert.deepEqual(one.imageIds, both); assert.equal(one.brief, undefined); assert.ok(heard.includes('collections:changed'));
+  assert.deepEqual(app.store.collections.find((entry) => entry.id === mood.id).imageIds, [id('red.jpg')]);
+  for (const input of [{ name: 'year in REVIEW', images: both }, { name: '  ', images: both }, { name: 'Other', images: [] }, { name: 'Other', images: [both[0], 'made-up'] }]) assert.ok((await tools.createCollection(input)).failed, JSON.stringify(input));
+  assert.equal(app.store.collections.length, 2);
 });

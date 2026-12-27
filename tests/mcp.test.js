@@ -25,13 +25,25 @@ const ask = async (port, method, params, headers = {}) => {
 };
 const call = (port, name, args = {}) => ask(port, 'tools/call', { name, arguments: args });
 
-test('an agent finds three tools that only read, and can use them', async (t) => {
+test('an agent finds four tools that only read and one that creates, and can use them', async (t) => {
   const { port, id } = await start(t), { result } = await ask(port, 'tools/list');
-  assert.deepEqual(result.tools.map((tool) => [tool.name, tool.annotations.readOnlyHint]), [['list_collections', true], ['open_collection', true], ['view_image', true]]);
+  assert.deepEqual(result.tools.map((tool) => [tool.name, tool.annotations.readOnlyHint]), [['list_collections', true], ['open_collection', true], ['view_image', true], ['search_library', true], ['create_collection', false]]);
+  assert.ok(result.tools.every((tool) => tool.annotations.destructiveHint === false));
   assert.match((await call(port, 'list_collections')).result.content[0].text, /Mood/);
   assert.match((await call(port, 'open_collection', { name: 'mood' })).result.content[0].text, new RegExp(id));
   const [text, image] = (await call(port, 'view_image', { id })).result.content;
   assert.match(text.text, /red\.png/); assert.equal(image.mimeType, 'image/jpeg'); assert.equal((await sharp(Buffer.from(image.data, 'base64')).metadata()).width, 90);
+});
+
+test('searching and creating wait for their own switch, then work', async (t) => {
+  const { port, id } = await start(t), images = [id];
+  for (const reply of [await call(port, 'search_library', { query: 'red' }), await call(port, 'create_collection', { name: 'Reds', images })]) { assert.equal(reply.result.isError, true); assert.match(reply.result.content[0].text, /switched off/); }
+  const set = (body) => fetch(`http://127.0.0.1:${port}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await set({ agentsLibrary: true })).status, 200);
+  assert.match((await call(port, 'search_library', { query: 'red' })).result.content[0].text, new RegExp(id));
+  assert.equal((await call(port, 'search_library', { after: 'last year' })).result.isError, true);
+  assert.ok(!(await call(port, 'create_collection', { name: 'Reds', images })).result.isError);
+  assert.match((await call(port, 'list_collections')).result.content[0].text, /Reds \(1 image\)/);
 });
 
 test('an older agent is answered in its own version', async (t) => {

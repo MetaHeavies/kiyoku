@@ -652,6 +652,8 @@ body:has(> .settings-page[open], > .welcome[open]) .panel--end { margin-inline-e
 /* It still scrolls when it has to, without drawing a bar. */
 .settings-page__panel { display: grid; align-content: start; gap: 0.75rem; padding: var(--space-3) var(--space-2) var(--space-4); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
 .settings-page__panel > * { min-width: 0; }
+/* What a switch reveals is spaced like the rest of its page. */
+#agents-on:not([hidden]) { display: grid; gap: inherit; }
 #mac-reading:not([hidden]) { display: contents; }
 .settings-page h3 { margin-block-start: 1.25rem; font-size: inherit; line-height: 1.25; }
 .settings-page .segments legend { font-size: inherit; font-weight: 500; color: var(--ink); }

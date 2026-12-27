@@ -13,7 +13,7 @@ Bring thousands of images together in one beautiful, searchable library. Browse 
 - **Connected folders.** Browse images from different projects in one grid. New images appear as you save them. Your originals stay where they are.
 - **Intelligent search.** Search by colour, filename, tags or notes. On a Mac, Kiyoku also recognises people and screenshots and reads the words inside images, all on your device.
 - **Mood boards.** Gather references into a collection, find similar images and add a brief. Pin notes to the details that matter, from a type treatment to a particular crop.
-- **[Give your agent a visual memory](#let-your-agent-read-your-collections).** Let a compatible AI agent read your collections, briefs and notes through MCP. Access is read-only and off by default.
+- **[Put your mood boards to work](#let-your-agent-read-your-collections).** Let a compatible AI agent read your collections, briefs and notes through MCP, or search your library and create collections for you. Both are off by default.
 
 ## Run Kiyoku locally
 
@@ -74,11 +74,13 @@ Kiyoku supports the Model Context Protocol (MCP). Give a compatible agent a coll
 
 > Read my “End of year report” collection. Use the brief and my notes to propose a layout for the opening spread of our year in review.
 
+> Find posters with big type in my library and put the best ones in a new collection called “Type for the report”.
+
 > Use my “Editorial” collection to design a homepage for the studio. Pay attention to the typography, image crops and spacing.
 
 ![The collection End of year report, with twelve images of posters, charts and colors.](.github/images/collection.webp)
 
-An agent can list collections, open one and look at its images. It can't change anything, see images outside a collection, or learn where your files are. It gets a smaller copy of an image, without camera details. What it opens is sent to the company that runs it.
+An agent can list collections, open one and look at its images. To let it work with your whole library, also switch on **Let agents search your library and create collections**. It can then find images by words or dates, look at any of them, and make a new collection. Without that switch, images outside a collection stay hidden. An agent can't change or delete anything that is already there, write a brief, or learn where your files are. It gets a smaller copy of an image, without camera details. What it opens is sent to the company that runs it.
 
 ## Your data
 

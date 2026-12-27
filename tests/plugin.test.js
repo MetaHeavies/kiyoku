@@ -43,7 +43,7 @@ test('without a plug-in the library works and keeps earlier tags', async (t) => 
 test('without a plug-in, saving writes only core settings, so saved AI choices are left alone', async (t) => {
   const f = await app(t);
   assert.equal((await f.post('/api/settings', { readOnMac: false })).status, 200);
-  assert.deepEqual(Object.keys(f.saved.at(-1)).filter((key) => f.saved.at(-1)[key] !== undefined), ['reading', 'agents']);
+  assert.deepEqual(Object.keys(f.saved.at(-1)).filter((key) => f.saved.at(-1)[key] !== undefined), ['reading', 'agents', 'agentsLibrary']);
   assert.equal((await f.post('/api/settings', { apiKey: 'x' })).status, 400);
 });
 

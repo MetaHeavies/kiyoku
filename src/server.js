@@ -35,7 +35,7 @@ export function createServer(host) {
   const ai = host.ai?.({ host, config, store, assets, events }) ?? null;
   const settings = createSettings(host, config, ai?.settings);
   const reader = createReader({ store, assets, events, recognise: host.recognise, on: () => settings.snapshot().reading.on });
-  const agents = createAgents({ store, assets, images, on: () => settings.snapshot().agents });
+  const agents = createAgents({ store, assets, images, on: () => settings.snapshot().agents, whole: () => settings.snapshot().agentsLibrary, create: (name, ids) => makeCollection(name.replace(/\s+/g, ' '), ids) });
   const { broadcast } = events;
   const folderSelections = new Set();
   const uploadDir = mkdtempSync(path.join(tmpdir(), 'kiyoku-upload-'));
@@ -114,7 +114,7 @@ export function createServer(host) {
   app.get('/api/settings', (req, res) => res.json(settings.snapshot()));
   app.post('/api/settings', route((req, res) => {
     // The switches for reading on this Mac and for agents never have to wait.
-    const onlySwitch = ['readOnMac', 'agents'].includes(Object.keys(req.body ?? {}).join());
+    const onlySwitch = ['readOnMac', 'agents', 'agentsLibrary'].includes(Object.keys(req.body ?? {}).join());
     if (!onlySwitch && ai?.busy) return res.status(409).json({ error: 'Wait for processing to finish before changing settings.' });
     const result = settings.update(req.body); ai?.settingsChanged(); if (req.body.readOnMac !== undefined) reader.switched(); broadcast('settings:changed'); res.json(result);
   }));
@@ -228,7 +228,14 @@ export function createServer(host) {
     } finally { broadcast('sources:adding', { id: 'upload', finished: true }); await Promise.all((req.files ?? []).map((file) => unlink(file.path).catch(() => {}))); }
   }));
   app.post('/api/images/:id/labels', route((req, res) => { const labels = store.setLabels(req.params.id, req.body.labels); broadcast('library:changed'); res.json({ labels }); }));
-  app.post('/api/collections', route((req, res) => { const name = String(req.body.name ?? '').trim(); if (!name || name.length > 200) throw new ValidationError('Use a collection name of 1–200 characters.'); if (store.collections.some((c) => c.name.toLowerCase() === name.toLowerCase())) throw new ValidationError(`You already have a collection called “${name}”.`); const imageIds = req.body.imageIds ? imageList(req.body.imageIds) : []; const collection = store.transaction(() => { const made = store.createCollection(name); if (imageIds.length) store.addToCollection(made.id, imageIds); return made; }); broadcast('collections:changed'); res.json({ collection }); }));
+  app.post('/api/collections', route((req, res) => res.json({ collection: makeCollection(req.body.name, req.body.imageIds) })));
+  function makeCollection(value, ids) {
+    const name = collectionName(value), imageIds = ids ? imageList(ids) : [];
+    if (store.collections.some((c) => c.name.toLowerCase() === name.toLowerCase())) throw new ValidationError(`You already have a collection called “${name}”.`);
+    const collection = store.transaction(() => { const made = store.createCollection(name); if (imageIds.length) store.addToCollection(made.id, imageIds); return made; });
+    broadcast('collections:changed');
+    return collection;
+  }
   const collectionName = (value) => { const name = String(value ?? '').trim(); if (!name || name.length > 200) throw new ValidationError('Use a collection name of 1–200 characters.'); return name; };
   const imageList = (ids) => { if (!Array.isArray(ids) || !ids.length || ids.length > 10000 || ids.some((id) => typeof id !== 'string')) throw new ValidationError('Send a nonempty list of image IDs.'); const unique = [...new Set(ids)]; unique.forEach(known); return unique; };
   app.post('/api/collections/:id/rename', route((req, res) => { const name = collectionName(req.body.name); if (store.collections.some((c) => c.id !== req.params.id && c.name.toLowerCase() === name.toLowerCase())) throw new ValidationError(`You already have a collection called “${name}”.`); store.renameCollection(req.params.id, name); broadcast('collections:changed'); res.json({ ok: true }); }));
