@@ -1,16 +1,23 @@
 # Kiyoku
 
-A local image library. Point it at the folders where your images already live, then search, filter and collect them in one fast grid. It runs on your computer, and your images stay where they are.
+**The intelligent image library for Mac.**
 
-On a Mac it also reads the words inside your images and finds screenshots and people, for free and without sending anything anywhere.
+Bring thousands of images together in one beautiful, searchable library. Browse your existing folders, collect references for a mood board and give your AI agent a visual brief.
 
-It needs no account and no API key. If you let it, an AI agent on your computer can [use your collections as inspiration](#let-your-agent-read-your-collections).
+**[Run Kiyoku locally for free](#run-kiyoku-locally)** with Node.js and your browser. No account or API key required. Prefer to skip the setup? The Mac app is the paid, ready-to-use version of Kiyoku.
 
 ![Kiyoku with 32 images in a grid. The Library panel on the left lists the collections, and search runs along the top.](.github/images/library.webp)
 
-## Run it
+## Designed for visual work
 
-You need [Node.js](https://nodejs.org/) 22.12 or later.
+- **Connected folders.** Browse images from different projects in one grid. New images appear as you save them. Your originals stay where they are.
+- **Intelligent search.** Search by colour, filename, tags or notes. On a Mac, Kiyoku also recognises people and screenshots and reads the words inside images, all on your device.
+- **Mood boards.** Gather references into a collection, find similar images and add a brief. Pin notes to the details that matter, from a type treatment to a particular crop.
+- **[Give your agent a visual memory](#let-your-agent-read-your-collections).** Let a compatible AI agent read your collections, briefs and notes through MCP. Access is read-only and off by default.
+
+## Run Kiyoku locally
+
+You need [Node.js](https://nodejs.org/) 22.12 or later. Clone this repository or download and extract the ZIP. In the project folder, run:
 
 ```sh
 npm install
@@ -19,7 +26,7 @@ npm start
 
 Open <http://localhost:3000>. To use another port, start it with `PORT=3001 npm start`.
 
-## Using it
+## Using Kiyoku
 
 - **Add a folder** with the **+** button. On a Mac this opens the system folder picker; elsewhere, type the folder's path in **Settings → Library**. Images are read where they are and the folder is watched, so new images appear as you save them. A card at the top right counts them in. Adding the same folder again just looks in it again. macOS may ask whether the program that started Kiyoku, such as Terminal, can use the folder; everything else keeps working until you answer.
 - **Moved your files?** Kiyoku asks about it once, fades those images behind a broken link and lists them under **Missing files** in the Library panel. Choose **Find files**, pick the folder they are in now, and reconnect them with their tags and collections. A drive that is only disconnected shows as **Not connected**, and nothing on it counts as missing.
@@ -38,7 +45,7 @@ Open <http://localhost:3000>. To use another port, start it with `PORT=3001 npm 
 
 Keyboard: `/` focuses search, `D` toggles select mode, `N` adds a note to an open image, arrow keys move between images and through an open one, `Enter` opens the selected one, `Escape` closes things.
 
-## On your Mac, for free
+## On-device recognition on Mac
 
 Kiyoku uses the recognition built into macOS to read the text in each image and to tag screenshots and people. It starts by itself, needs no key and sends nothing anywhere.
 
@@ -50,11 +57,15 @@ It is a good guess, not a perfect one.
 
 ## Let your agent read your collections
 
-An AI agent on this computer can use a collection as inspiration: its brief, its images and your notes on them. Kiyoku speaks MCP, the protocol agents share for this.
+Kiyoku supports the Model Context Protocol (MCP). Give a compatible agent a collection of references and it can use the images, the brief and your notes to guide its work.
 
 1. Switch on **Settings → Library → Let agents read collections**. It is off until you do.
 2. Copy the address shown there, and add it to your agent as an MCP server of the HTTP type. The agent has to run on this computer, and Kiyoku has to be running.
-3. Ask, for example: "Find my collection End of year report and use it as design inspiration."
+3. Try a prompt like one of these. Use the name of a collection in your library.
+
+> Read my “End of year report” collection. Use the brief and my notes to propose a layout for the opening spread of our year in review.
+
+> Use my “Editorial” collection to design a homepage for the studio. Pay attention to the typography, image crops and spacing.
 
 ![The collection End of year report, with twelve images of posters, charts and colors.](.github/images/collection.webp)
 
