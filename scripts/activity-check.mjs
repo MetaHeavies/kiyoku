@@ -62,7 +62,7 @@ export async function checkActivity(browser) {
     assert.ok((await page.evaluate(() => window.seen)).some((text) => /^Adding images 0 of 3$/.test(text)));
     const clear = await card.boundingBox(), panel = await page.locator('#detail-drawer').boundingBox(); assert.ok(clear.x + clear.width <= panel.x, 'beside Details, not under it');
     // A folder with images needs no more words than the count.
-    await picture(fresh, 'one.png', 200); chosen = fresh; await add(); await page.waitForFunction(() => App.state.images.length === 12); await says('4 images added');
+    await picture(fresh, 'one.png', 330); chosen = fresh; await add(); await page.waitForFunction(() => App.state.images.length === 12); await says('4 images added');
     assert.deepEqual(errors, []);
   } finally { await page.close(); await fixture.close(); server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await rm(root, { recursive: true, force: true }); }
 }

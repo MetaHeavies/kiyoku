@@ -232,7 +232,7 @@ export async function checkSteadyPage(chromium, url, options) {
     const page = await browser.newPage({ viewport: { width: 1200, height: 500 } });
     await page.addInitScript(() => addEventListener('DOMContentLoaded', () => { const style = document.createElement('style'); style.textContent = '::-webkit-scrollbar { width: 15px; } body { min-height: 3000px; }'; document.head.append(style); }));
     await page.goto(url); await page.locator('.tile').first().waitFor(); await page.waitForTimeout(400);
-    const places = () => page.evaluate(() => ['#settings-open', '#add-toggle', '#filters-toggle', '#grid'].map((id) => { const b = document.querySelector(id).getBoundingClientRect(); return [id, b.left, b.right].join(' '); }));
+    const places = () => page.evaluate(() => ['#settings-open', '#add-open', '#filters-toggle', '#grid'].map((id) => { const b = document.querySelector(id).getBoundingClientRect(); return [id, b.left, b.right].join(' '); }));
     assert.equal(await page.evaluate(() => innerWidth - document.documentElement.clientWidth), 15, 'the test page has a real scroll bar');
     const before = await places();
     const sides = () => page.evaluate(() => ['#library-panel', '#detail-drawer'].map((id) => { const b = document.querySelector(id).getBoundingClientRect(); return [b.left, b.right].join(' '); })), panels = await sides();
@@ -251,9 +251,9 @@ export async function checkBarSystem(page) {
     const icons = [...bar.querySelectorAll('svg')].filter(seen);
     return {
       text: [...new Set(controls.map((el) => getComputedStyle(el).fontSize))],
-      heights: [...new Set([...controls.filter((el) => !['search-input', 'add-toggle'].includes(el.id)), document.querySelector('#search-query')].map((el) => Math.round(el.getBoundingClientRect().height)))],
+      heights: [...new Set([...controls.filter((el) => !['search-input', 'add-open'].includes(el.id)), document.querySelector('#search-query')].map((el) => Math.round(el.getBoundingClientRect().height)))],
       middles: [...new Set(icons.map((el) => { const r = el.getBoundingClientRect(); return Math.round(r.top + r.height / 2); }))],
-      icons: [...new Set(icons.map((el) => { const r = el.getBoundingClientRect(); return `${r.width}x${r.height} ${el.closest('#add-toggle') ? soft : getComputedStyle(el).color}`; }))],
+      icons: [...new Set(icons.map((el) => { const r = el.getBoundingClientRect(); return `${r.width}x${r.height} ${el.closest('#add-open') ? soft : getComputedStyle(el).color}`; }))],
     };
   });
   // Being in the search shows as a lighter field. No control draws a

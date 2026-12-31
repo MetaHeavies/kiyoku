@@ -168,7 +168,7 @@ try {
   assert.ok(await mobile.locator('#tile-menu-button').isHidden(), 'no hover button on touch');
   // The bar wraps: search takes its own line and nothing runs off screen.
   assert.ok(await mobile.locator('#topbar').evaluate((el) => [...el.querySelectorAll('button, input, select')].filter((c) => c.getClientRects().length).every((c) => c.getBoundingClientRect().right <= innerWidth + 1)));
-  assert.equal(await mobile.evaluate(() => new Set(['scope-toggle', 'add-toggle', 'settings-open', 'details-toggle'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return Math.round(r.top + r.height / 2); })).size), 1, 'the buttons share one line');
+  assert.equal(await mobile.evaluate(() => new Set(['scope-toggle', 'add-open', 'settings-open', 'details-toggle'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return Math.round(r.top + r.height / 2); })).size), 1, 'the buttons share one line');
   assert.ok(await mobile.locator('#scope-toggle').evaluate((el) => el.scrollWidth <= el.clientWidth), 'the library button is not cut short');
   await mobile.locator('#search-input').fill('image'); await mobile.locator('#search-input').fill('');
   await mobile.screenshot({ path: path.join(tmpdir(), 'kiyoku-mobile-search.png') });

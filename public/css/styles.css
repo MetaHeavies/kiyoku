@@ -774,7 +774,7 @@ a.btn { text-decoration: none; }
 /* Phones: the name steps aside (it stays the page heading for screen
    readers), so scope and tools share the first line and search the second. */
 @media (max-width: 600px) {
-  .topbar__scope { max-width: calc(100vw - 12.25rem); margin-inline-end: 0; }
+  .topbar__scope { max-width: calc(100vw - 14.75rem); margin-inline-end: 0; }
   .query { flex-wrap: wrap; }
   .query__input { flex-basis: 6rem; min-width: 6rem; }
   .query__tokens { flex: 99 1 0; max-inline-size: max-content; } /* whatever room is left, so the row never breaks */
