@@ -251,10 +251,10 @@ img { display: block; max-width: 100%; height: auto; }
    the search starts in line with the images. */
 .topbar__scope { flex: none; justify-content: flex-start; width: calc(var(--panel) - 2 * var(--space-1)); margin-inline-end: var(--space-1); padding-inline: calc(var(--space-1) - 0.15rem) var(--space-1); }
 .topbar__name { font-weight: 500; }
-/* The one button that stands out: a plus on the opposite shade. */
-.topbar__add { position: relative; width: calc(var(--control) - 0.5rem); height: calc(var(--control) - 0.5rem); margin-inline: var(--space-05); color: var(--btn-ink); background: var(--btn-bg); border-radius: 50%; }
+/* The one button that stands out: on the opposite shade. */
+.topbar__add { position: relative; height: calc(var(--control) - 0.5rem); margin-inline: var(--space-05); padding-inline: var(--space-1); color: var(--btn-ink); background: var(--btn-bg); }
 .topbar__add::after { content: ''; position: absolute; inset: -0.25rem; } /* as easy to hit as the rest */
-.topbar__add:hover, .topbar__add[data-open] { background: var(--btn-bg-hover); }
+.topbar__add:hover { background: var(--btn-bg-hover); }
 .topbar__add .icon { color: inherit; }
 /* Buttons that stand alone give a little when pressed. Those joined to the
    search box or to an open menu do not, or their shared edge would break. */
@@ -266,7 +266,7 @@ img { display: block; max-width: 100%; height: auto; }
 
 /* An open menu and its button are one shape: same shade, no gap, and square
    corners where they meet. */
-.topbar [data-open]:not(.topbar__add) { background: var(--raised); border-end-start-radius: 0; border-end-end-radius: 0; box-shadow: var(--shadow); clip-path: inset(-3rem -3rem 0 -3rem); }
+.topbar [data-open] { background: var(--raised); border-end-start-radius: 0; border-end-end-radius: 0; box-shadow: var(--shadow); clip-path: inset(-3rem -3rem 0 -3rem); }
 .popover[data-joined="left"] { border-start-start-radius: 0; }
 .popover[data-joined="right"] { border-start-end-radius: 0; }
 
@@ -468,8 +468,6 @@ button.swatch { cursor: pointer; }
 .swatch:first-child { border-start-start-radius: 2px; border-end-start-radius: 2px; }
 .swatch:last-child { border-start-end-radius: 2px; border-end-end-radius: 2px; }
 button.swatch:is([aria-pressed="true"], :hover, :focus-visible)::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--mark); }
-
-.popover.add-menu { min-width: 10rem; padding: var(--space-05); }
 
 /* ---------- adding images (activity.js) ---------- */
 
@@ -719,10 +717,8 @@ body:has(> .settings-page[open], > .welcome[open]) .panel--end { margin-inline-e
 #usage-meter::-moz-meter-bar { background: var(--ink); }
 a.btn { text-decoration: none; }
 
-/* ---------- welcome (first run) ---------- */
+/* ---------- dialogs ---------- */
 
-/* Pinned near the top rather than centred, so steps of different heights
-   never make it jump. */
 .welcome {
   width: min(34rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: var(--space-3); margin-block: max(1rem, 10vh) auto;
   color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
@@ -734,27 +730,6 @@ a.btn { text-decoration: none; }
 .welcome[open] { display: grid; opacity: 1; transform: none; transition-duration: var(--panel-in); }
 @starting-style { .welcome[open] { opacity: 0; transform: scale(0.97); } }
 .welcome::backdrop { background: rgb(0 0 0 / 55%); backdrop-filter: blur(4px); }
-/* Three labelled steps; the current one is bold and underlined, done ones
-   ticked, so position never rests on colour alone. */
-.welcome__progress { display: flex; gap: var(--space-2); font-size: var(--text-xs); color: var(--ink-soft); }
-.welcome__progress li { padding-block-end: var(--space-05); border-block-end: 2px solid transparent; }
-.welcome__progress [aria-current="step"] { color: var(--ink); font-weight: 500; border-color: var(--ink); }
-.welcome__progress .welcome__done::before { content: "✓ "; }
-.welcome__step { display: grid; gap: var(--space-2); align-content: start; min-height: 16rem; }
-.welcome__heading { letter-spacing: -0.02em; line-height: 1.2; }
-.welcome__heading:focus { outline: none; }
-.welcome__points { display: grid; gap: var(--space-1); padding-inline-start: 1.1rem; list-style: disc; }
-.welcome__folders { display: grid; gap: var(--space-1); }
-.welcome__folder { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-1) var(--space-2); border: 1px solid var(--line); border-radius: var(--radius); }
-.welcome__folder > div { display: grid; min-width: 0; }
-.welcome__path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.welcome__folder:has([data-allow]) { flex-wrap: wrap; justify-content: start; }
-.welcome__folder:has([data-allow]) > div { flex: 1 0 100%; }
-.welcome__folder .btn { flex: none; white-space: nowrap; }
-.welcome__folder .btn:disabled { opacity: 1; cursor: default; }
-.welcome__footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.welcome__step > .btn { justify-self: start; }
-.welcome__nav { display: flex; gap: var(--space-1); margin-inline-start: auto; }
 .welcome a { color: inherit; }
 
 /* ---------- finding missing files ---------- */
@@ -762,8 +737,26 @@ a.btn { text-decoration: none; }
 .find { width: min(30rem, calc(100vw - 2rem)); margin-block: auto; gap: var(--space-2); border: 0; }
 .find:focus, .find__title:focus { outline: none; }
 .find__note { margin-block-start: calc(-1 * var(--space-1)); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.find :is(.find__note, .find__message, form, .find__pair, .settings-switch)[hidden], .find__message:empty { display: none; }
+.find :is(.find__note, .find__options, .find__message, .find__progress, form, .find__pair, .settings-switch)[hidden], .find :is(.find__message, .find__folders):empty { display: none; }
 .find__actions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-block-start: var(--space-1); }
+/* What a window lets you choose from: rows of equal weight. */
+.find__options { display: grid; gap: var(--space-1); }
+.find__option { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-2); padding: var(--space-2); font: inherit; color: var(--ink); text-align: start; background: var(--inset); border: 0; border-radius: var(--radius); cursor: pointer; transition: background-color 120ms ease; }
+.find__option[hidden] { display: none; }
+.find__option:is(:hover, :focus-visible) { background: var(--inset-hover); box-shadow: none; }
+.find__option span span { display: block; text-wrap: pretty; }
+.find__folders { display: grid; gap: var(--space-2); }
+.find__place-name { display: flex; align-items: center; gap: var(--space-1); min-height: var(--control); }
+.find__place-name .muted { font-weight: 400; }
+.find__place .settings-switch { padding-inline-start: var(--space-3); }
+.find__folder, .find__folder-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find__folder-note { display: block; }
+.find__place .settings-switch:has(.find__folder-note) { padding-block: var(--space-05); }
+.find__progress { display: grid; gap: var(--space-1); }
+.find__count { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.find__place div.settings-switch { cursor: default; }
+.find__place div.settings-switch .find__count { margin-inline-end: calc(var(--control) + var(--space-2)); } /* in line, without a switch */
+.empty .find__options { margin-block-start: var(--space-2); }
 .find__pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
 .find__pair figure { display: grid; gap: var(--space-05); align-content: start; min-width: 0; margin: 0; }
 .find__pair img { width: 100%; height: 14rem; object-fit: contain; background: var(--inset); border-radius: var(--radius); }
@@ -927,7 +920,7 @@ a.btn { text-decoration: none; }
 }
 
 .empty {
-  max-width: 44ch;
+  max-width: 28rem;
   margin: var(--space-5) auto;
   text-align: center;
   display: grid;
@@ -1316,5 +1309,6 @@ body:has(dialog[open]) { overflow: hidden; padding-inline-end: var(--scrollbar, 
   .grid--selecting .tile--selected .tile__body::after { background: Highlight; }
 }
 body:has(#empty-state:not([hidden])) .scroll-count { display: none; }
+.grid:has(~ #empty-state:not([hidden])) { max-height: 0; overflow: hidden; } /* no space for images that are not there */
 
 }

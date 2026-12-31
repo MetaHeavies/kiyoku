@@ -13,7 +13,7 @@
     "start": "node entries/web.js",
     "dev": "node --watch entries/web.js",
     "test": "node --test",
-    "test:browser": "node scripts/setup-check.mjs & SETUP=$!; node scripts/missing-check.mjs & MISSING=$!; node scripts/agents-check.mjs & AGENTS=$!; node scripts/browser-check.mjs; MAIN=$?; wait $SETUP && wait $MISSING && wait $AGENTS && exit $MAIN"
+    "test:browser": "node scripts/setup-check.mjs & SETUP=$!; node scripts/missing-check.mjs & MISSING=$!; node scripts/agents-check.mjs & AGENTS=$!; node scripts/found-check.mjs & FOUND=$!; node scripts/browser-check.mjs; MAIN=$?; wait $SETUP && wait $MISSING && wait $AGENTS && wait $FOUND && exit $MAIN"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.6.0",

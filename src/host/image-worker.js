@@ -1,5 +1,7 @@
 import sharp from 'sharp';
+import { unlink } from 'node:fs/promises';
 import { colourShares, SAMPLE } from '../colour.js';
+import { isHeic, toJpeg } from './heic.js';
 
 // A 24x24 grid is already needed for the colour summary. The same grid yields
 // a perceptual fingerprint for near-duplicate detection, so it is computed here
@@ -56,7 +58,22 @@ async function colours(thumbnail, options) {
   return { family, families, shares: shares.slice(0, 5) };
 }
 
-process.on('message', async ({ input, output, maxPixels, analyze, copy }) => {
+// What sharp can work with: the file itself, or a JPEG of a HEIC one beside
+// the output, which goes again as soon as the work is done.
+async function readable(file, output, options) {
+  const metadata = await sharp(file, options).metadata();
+  if (!isHeic(metadata)) return { file, metadata, done: async () => {} };
+  const plain = `${output}.plain.jpg`, done = () => unlink(plain).catch(() => {});
+  try {
+    await toJpeg(file, plain);
+    return { file: plain, metadata: { ...await sharp(plain, options).metadata(), format: 'heic' }, done };
+  } catch (error) { await done(); throw error; }
+}
+
+process.on('message', async ({ input, output, maxPixels, analyze, copy, view }) => {
+  let source;
+  // Whoever asked ends this process at the answer, so tidying comes first.
+  const answer = async (message) => { await source?.done(); process.send(message); };
   try {
     const options = { limitInputPixels: maxPixels, failOn: 'warning', pages: 1 };
     // Analyse-only: fingerprint an already-derived thumbnail. No decode of the
@@ -66,16 +83,20 @@ process.on('message', async ({ input, output, maxPixels, analyze, copy }) => {
       process.send({ result: { hash: fingerprint(data), colours: await colours(analyze, options) } });
       return;
     }
+    // The whole picture as a JPEG, for a browser that cannot show a HEIC file.
+    if (view) { await toJpeg(view, output); await answer({ result: true }); return; }
     // A smaller picture to hand on. Camera details, such as a place, are left out.
     if (copy) {
-      await sharp(copy, { ...options, failOn: 'error' }).rotate().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).flatten({ background: '#fff' }).jpeg({ quality: 82 }).toFile(output);
-      process.send({ result: true });
+      source = await readable(copy, output, options);
+      await sharp(source.file, { ...options, failOn: 'error' }).rotate().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).flatten({ background: '#fff' }).jpeg({ quality: 82 }).toFile(output);
+      await answer({ result: true });
       return;
     }
-    const metadata = await sharp(input, options).metadata();
-    if (!['jpeg', 'png', 'gif', 'webp'].includes(metadata.format)) throw new Error('Supported images: JPEG, PNG, GIF and WebP.');
+    source = await readable(input, output, options);
+    const { file, metadata } = source;
+    if (!['jpeg', 'png', 'gif', 'webp', 'heic'].includes(metadata.format)) throw new Error('Supported images: JPEG, PNG, GIF, WebP and HEIC.');
     if (!metadata.width || !metadata.height || metadata.width * metadata.height > maxPixels) throw new Error('Image exceeds the pixel limit.');
-    await sharp(input, options).rotate().resize({ width: 800, height: 800, fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toFile(output);
+    await sharp(file, options).rotate().resize({ width: 800, height: 800, fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toFile(output);
     const { data } = await sharp(output).resize(24, 24, { fit: 'fill' }).flatten({ background: '#fff' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
     const totals = [0, 0, 0];
     const buckets = new Map();
@@ -95,11 +116,11 @@ process.on('message', async ({ input, output, maxPixels, analyze, copy }) => {
     const measured = await colours(output, options);
     const hex = (values) => '#' + values.map((value) => Math.min(255, value).toString(16).padStart(2, '0')).join('');
     const swapped = [5, 6, 7, 8].includes(metadata.orientation);
-    process.send({ result: {
+    await answer({ result: {
       metadata: { width: swapped ? metadata.height : metadata.width, height: swapped ? metadata.width : metadata.height, orientation: metadata.orientation ?? 1, format: metadata.format, frames: metadata.pages ?? 1 },
       hash: fingerprint(data),
       color: { hex: hex(rgb), ...measured, h, l, chroma: delta, strength: delta, cover: 1,
         palette: [...buckets].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([key]) => hex(key.split(',').map(Number))) },
     } });
-  } catch (error) { process.send({ error: error.message }); }
+  } catch (error) { await answer({ error: error.message }); }
 });

@@ -67,19 +67,14 @@ test('in-place indexing preserves originals, human tags, identity across changes
   await sources.pause(registration.id, true); await assets.remove([id]);
   assert.ok((await readFile(moved)).length);
 });
-test('exact duplicate locations share content without losing independent human organization', { timeout: 15000 }, async (t) => {
-  const { store, assets, sources, source, file } = await fixture(t);
+test('an exact copy beside an image is not an image of its own', { timeout: 15000 }, async (t) => {
+  const { store, sources, source, file } = await fixture(t);
   await writeFile(path.join(source, 'copy.png'), await readFile(file));
   const registration = await sources.add(source); await sources.scan(registration.id); await sources.pause(registration.id, true);
-  assert.equal(store.images.length, 2);
-  const [a, b] = store.images; store.setLabels(a.id, ['First']); store.setLabels(b.id, ['Second']);
-  assert.equal(a.thumbnail.file, b.thumbnail.file);
-  await assets.remove([a.id]);
-  assert.deepEqual(store.cache.labels[b.id].values, ['Second']);
-  assert.ok(await readFile(await assets.assetFile(b.id, 'thumbnail')));
+  assert.equal(store.images.length, 1); assert.equal(Object.keys(store.cache.copies).length, 1);
 });
 
-test('a file moved between sources keeps its record, and a live second copy stays separate', { timeout: 15000 }, async (t) => {
+test('a file moved between sources keeps its record, and a second copy does not add one', { timeout: 15000 }, async (t) => {
   const { root, store, sources, source, file } = await fixture(t);
   const other = path.join(root, 'other'); await mkdir(other);
   const first = await sources.add(source); await sources.scan(first.id);
@@ -92,7 +87,7 @@ test('a file moved between sources keeps its record, and a live second copy stay
   assert.equal(store.images[0].sourcePath, await realpath(moved)); assert.equal(store.images[0].availability, 'available');
   assert.deepEqual(store.cache.labels[id].values, ['Keep this']);
   await writeFile(path.join(source, 'copy.png'), await readFile(moved)); await sources.scan(first.id);
-  assert.equal(store.images.length, 2, 'an identical file in another live location is its own image');
+  assert.equal(store.images.length, 1); assert.equal(store.images[0].sourcePath, await realpath(moved));
   await sources.pause(first.id, true); await sources.pause(second.id, true);
 });
 test('linking the folder that holds an imported original adopts the copy', { timeout: 15000 }, async (t) => {

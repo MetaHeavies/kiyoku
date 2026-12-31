@@ -30,9 +30,9 @@ try {
   await page.goto(`http://127.0.0.1:${server.address().port}`); await page.waitForFunction(() => window.App?.state.images.length === 8);
   await checkMenuPlacement(page);
   assert.equal(await page.locator('link[href^="https://"]').count(), 0, 'offline fonts');
-  // Without a native chooser, Add a folder opens Library settings, where a
+  // Without a native chooser, Add folders opens Library settings, where a
   // path can be typed. The folder already added is listed with its count.
-  await page.locator('#add-toggle').click(); await page.locator('#add-folder').click();
+  await page.locator('#add-open').click(); assert.deepEqual(await page.locator('#found [data-add]:visible > span > span:first-child').allTextContents(), ['Add folders', 'Add individual images']); await page.locator('#found [data-add="folders"]').click();
   await page.waitForFunction(() => document.querySelector('#settings-dialog').open && !document.querySelector('#panel-library').hidden);
   assert.equal(await page.locator('#tab-library').getAttribute('aria-selected'), 'true');
   await page.waitForFunction(() => /8 images · Not watching/.test(document.querySelector('#folder-list').textContent));
@@ -185,27 +185,6 @@ try {
   await mobile.locator('#detail-drawer-close').tap();
   await mobile.getByRole('button', { name: 'Close image', exact: true }).tap();
   await mobile.waitForFunction(() => !document.querySelector('#detail-overlay').open && [...document.querySelectorAll('.tile__body')].every((el) => !el.style.translate));
-  // The welcome walkthrough, replayed from Settings → About: three steps,
-  // the usual folders offered with one press.
-  await page.locator('#settings-open').click(); await page.locator('#tab-about').click(); await page.locator('#welcome-replay').click();
-  await page.waitForFunction(() => document.querySelector('#welcome').open);
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'welcome-step-0', 'focus starts on the step heading');
-  assert.equal(await page.locator('.welcome__progress [aria-current="step"]').textContent(), 'Step 1 of 3: Welcome');
-  await page.screenshot({ path: path.join(tmpdir(), 'kiyoku-welcome-1.png') });
-  await page.locator('#welcome-next').click();
-  await page.getByRole('button', { name: 'Add Pictures', exact: true }).click();
-  await page.waitForFunction(() => App.state.images.length === 10);
-  await page.waitForFunction(() => /^Added/.test(document.querySelector('#welcome-suggestions [data-path]').textContent));
-  await page.screenshot({ path: path.join(tmpdir(), 'kiyoku-welcome-2.png') });
-  await page.locator('#welcome-next').click();
-  assert.equal(await page.locator('#welcome-next').textContent(), 'Start browsing');
-  assert.ok(await page.locator('#welcome-skip').isHidden());
-  assert.equal(await page.locator('#welcome-key-form').count(), 0);
-  await page.screenshot({ path: path.join(tmpdir(), 'kiyoku-welcome-3.png') });
-  await page.locator('#welcome-back').click(); assert.equal(await page.evaluate(() => document.activeElement.id), 'welcome-step-1');
-  await page.locator('#welcome-next').click(); await page.locator('#welcome-next').click();
-  await page.waitForFunction(() => !document.querySelector('#welcome').open);
-  assert.equal((await page.evaluate(() => fetch('/api/state').then((res) => res.json()))).onboarded, true);
-  assert.deepEqual(errors, []); assert.equal(await besideDone, 0, 'the library checks passed'); console.log('Browser checks passed: welcome walkthrough, add folder → Library settings, Details attributes and Save/Undo, search by every word, filters, Add to collection and scope, Inbox upload, export, rapid arrows/close, focus containment, reduced motion, select mode/mark/marked view, mobile bar and Details.');
+  assert.deepEqual(errors, []); assert.equal(await besideDone, 0, 'the library checks passed'); console.log('Browser checks passed: add folder → Library settings, Details attributes and Save/Undo, search by every word, filters, Add to collection and scope, Inbox upload, export, rapid arrows/close, focus containment, reduced motion, select mode/mark/marked view, mobile bar and Details.');
   if (process.env.KEEP_BROWSER_ARTIFACTS) console.log(`Artifacts: ${root}`);
 } finally { beside?.kill(); await browser.close(); await fixture.close(); server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); if (!process.env.KEEP_BROWSER_ARTIFACTS) await rm(root, { recursive: true, force: true }); }

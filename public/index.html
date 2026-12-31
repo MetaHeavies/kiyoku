@@ -51,8 +51,8 @@
       </div>
 
       <!-- slot:status -->
-      <button class="topbar__icon topbar__add" type="button" id="add-toggle" popovertarget="add-menu" aria-haspopup="dialog" aria-label="Add" title="Add">
-        <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+      <button class="topbar__btn topbar__add" type="button" id="add-open" aria-haspopup="dialog">
+        <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>Add
       </button>
       <button class="topbar__icon" type="button" id="settings-open" aria-haspopup="dialog" aria-label="Settings" title="Settings">
         <svg class="icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg>
@@ -97,7 +97,7 @@
     </section>
     <form class="filters-panel__grid" id="metadata-form" aria-label="File details">
       <label class="field">Format
-        <span class="field__box"><select class="select" name="format"><option value="">Any</option><option value="jpeg">JPEG</option><option value="png">PNG</option><option value="gif">GIF</option><option value="webp">WebP</option></select><svg class="icon field__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
+        <span class="field__box"><select class="select" name="format"><option value="">Any</option><option value="jpeg">JPEG</option><option value="heic">HEIC</option><option value="png">PNG</option><option value="gif">GIF</option><option value="webp">WebP</option></select><svg class="icon field__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
       </label>
       <label class="field">Folder
         <span class="field__box"><select class="select" name="source" id="metadata-source"><option value="">All folders</option></select><svg class="icon field__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg></span>
@@ -120,10 +120,6 @@
     </form>
   </div>
 
-  <div class="popover add-menu" id="add-menu" popover aria-label="Add images">
-    <button class="popover__item" type="button" id="add-folder">Add folder</button>
-    <button class="popover__item" type="button" id="add-images">Add images</button>
-  </div>
   <input type="file" id="file-input" accept="image/*" multiple hidden>
 
   <div class="popover collect" id="collect-picker" popover data-lenis-prevent aria-labelledby="collect-title">
@@ -188,10 +184,10 @@
       <!-- slot:results-end -->
     </section>
     <div class="empty" id="empty-state">
-      <h2 class="t-base">Choose where your images live.</h2>
-      <p class="t-sm muted">Add a folder and its images appear here. They stay where they are, and new ones show up as you save them. You don’t need an account.</p>
-      <button class="btn" type="button" id="empty-add-folder">Add a folder</button>
-      <p class="t-xs muted">Or drop images anywhere on this page.</p>
+      <h2 class="t-base" id="empty-title">Add images to your library</h2>
+      <p class="t-sm muted" id="empty-note">Your images stay where they are.</p>
+      <div class="find__options" id="empty-options"></div>
+      <button class="btn" type="button" id="empty-allow" hidden>Open System Settings</button>
     </div>
   </main>
   <section class="select-bar" id="select-bar" aria-label="Selected images" hidden>
@@ -371,57 +367,28 @@
       <button class="btn btn--ghost" type="button" id="find-third"></button>
     </div>
   </dialog>
-  <!-- slot:dialogs -->
-
-  <dialog class="welcome" id="welcome" aria-labelledby="welcome-title" data-lenis-prevent>
-    <h2 class="visually-hidden" id="welcome-title">Welcome to Kiyoku</h2>
-    <ol class="welcome__progress" aria-label="Steps">
-      <li data-step="0" aria-current="step"><span class="visually-hidden">Step 1 of 3: </span>Welcome</li>
-      <li data-step="1"><span class="visually-hidden">Step 2 of 3: </span>Folders</li>
-      <li data-step="2"><span class="visually-hidden">Step 3 of 3: </span>Search</li>
-    </ol>
-
-    <section class="welcome__step" data-step="0" aria-labelledby="welcome-step-0">
-      <h3 class="t-base welcome__heading" id="welcome-step-0" tabindex="-1">Your images, in one place</h3>
-      <p>Kiyoku gathers the images already on your computer into one fast grid you can search, filter and sort into collections.</p>
-      <ul class="welcome__points">
-        <li><strong>Nothing moves.</strong> Images stay in their folders. Kiyoku reads them where they are and never changes or deletes them.</li>
-        <li><strong>It stays on your computer.</strong> No account, no upload, no cloud.</li>
-        <li><strong>New images appear by themselves.</strong> Save a screenshot or download a picture and it shows up.</li>
-      </ul>
-    </section>
-
-    <section class="welcome__step" data-step="1" aria-labelledby="welcome-step-1" hidden>
-      <h3 class="t-base welcome__heading" id="welcome-step-1" tabindex="-1">Where do your images live?</h3>
-      <p>Choose the folders to include. You can add or remove folders any time in Settings.</p>
-      <ul class="welcome__folders" id="welcome-suggestions"></ul>
-      <button class="btn btn--small btn--ghost" type="button" id="welcome-choose" hidden>Choose another folder…</button>
-      <form class="settings-inline" id="welcome-path-form" hidden>
-        <label for="welcome-path">Add a folder by path</label>
-        <div class="settings-inline__row">
-          <input id="welcome-path" placeholder="/home/you/Pictures" autocomplete="off" spellcheck="false" required>
-          <button class="btn btn--small" type="submit">Add</button>
-        </div>
-      </form>
-      <p class="t-sm muted" id="welcome-macos" hidden>macOS may ask whether the program that started Kiyoku, such as Terminal, can use a folder. Choose Allow. You can carry on here in the meantime.</p>
-      <p class="t-sm" id="welcome-folders-status" role="status"></p>
-    </section>
-
-    <section class="welcome__step" data-step="2" aria-labelledby="welcome-step-2" hidden>
-      <h3 class="t-base welcome__heading" id="welcome-step-2" tabindex="-1">Ready to search</h3>
-      <p>Search file names, colours and your own tags, narrow by size, shape or date, and sort images into collections.</p>
-      <p id="welcome-mac" hidden>Already working, for free: Kiyoku reads the words in your images and finds screenshots and people. This happens on your Mac, and nothing is sent anywhere.</p>
-      <!-- slot:welcome -->
-    </section>
-
-    <footer class="welcome__footer">
-      <button class="btn btn--small btn--ghost" type="button" id="welcome-skip">Skip</button>
-      <div class="welcome__nav">
-        <button class="btn btn--small btn--ghost" type="button" id="welcome-back" hidden>Back</button>
-        <button class="btn btn--small" type="button" id="welcome-next">Get started</button>
-      </div>
-    </footer>
+  <dialog class="welcome find" id="found" aria-labelledby="found-title" data-lenis-prevent>
+    <h2 class="t-base find__title" id="found-title" tabindex="-1"></h2>
+    <p class="muted find__note" id="found-note"></p>
+    <div class="find__options" id="found-options">
+      <button class="find__option" type="button" data-add="find"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="M10.25 10.25l3.25 3.25"/></svg><span><span>Find images automatically</span><span class="t-xs muted">Search your Mac for folders containing images.</span></span><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6.25 4.5L9.75 8l-3.5 3.5"/></svg></button>
+      <button class="find__option" type="button" data-add="folders"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M1.75 12.5v-9h4.5l1.5 1.75h6.5v7.25z"/></svg><span><span>Add folders</span><span class="t-xs muted">Include existing images and automatically pick up new ones.</span></span><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6.25 4.5L9.75 8l-3.5 3.5"/></svg></button>
+      <button class="find__option" type="button" data-add="images"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2.5 11.5L6 8l2.5 2.5L10.5 8.5l3 3"/></svg><span><span>Add individual images</span><span class="t-xs muted">Select specific images to add to your library.</span></span><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6.25 4.5L9.75 8l-3.5 3.5"/></svg></button>
+    </div>
+    <div class="find__progress" id="found-progress" hidden>
+      <progress class="activity__bar" id="found-bar" max="1" value="0" aria-label="Searching for images"></progress>
+      <p class="activity__line muted" id="found-count"></p>
+    </div>
+    <div class="find__folders" id="found-folders" role="group" aria-labelledby="found-title"></div>
+    <p class="find__message" id="found-message" role="status"></p>
+    <div class="find__actions">
+      <button class="btn" type="button" id="found-add" hidden>Add selected folders</button>
+      <button class="btn btn--ghost" type="button" id="found-done">Cancel</button>
+    </div>
   </dialog>
+  <template id="found-mac-icon"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3.25 3.5h9.5V10h-9.5zM1.5 12.75h13"/></svg></template>
+  <template id="found-drive-icon"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.75" y="4.5" width="12.5" height="7" rx="1.5"/><path d="M10.5 8h1.25"/></svg></template>
+  <!-- slot:dialogs -->
 
   <dialog class="settings-page" id="settings-dialog" aria-labelledby="settings-title" data-lenis-prevent>
     <header class="panel__head">
@@ -519,7 +486,6 @@
         <p>A local image library for searching, filtering and organising your images. Your images stay where they are.</p>
         <p class="settings-help" id="about-data"></p>
         <p class="settings-help">Free to use, change and share under the Functional Source License. You can’t sell a competing product with it.</p>
-        <button class="btn btn--small btn--ghost" type="button" id="welcome-replay">Show welcome tour</button>
       </section>
     </div>
   </dialog>
@@ -543,7 +509,7 @@
   <script src="js/app.js"></script>
   <script src="js/collections.js"></script>
   <script src="js/settings.js"></script>
-  <script src="js/welcome.js"></script>
+  <script src="js/found.js"></script>
   <script src="js/keyboard.js"></script>
   <script src="js/select.js"></script>
   <script src="js/similar.js"></script>

@@ -1,55 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, unlink, utimes } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, rename, rm, unlink, utimes } from 'node:fs/promises';
 import path from 'node:path';
-import { tmpdir } from 'node:os';
 import sharp from 'sharp';
-import { Store } from '../src/store.js';
-import { AssetRepository } from '../src/assets.js';
-import { Sources } from '../src/sources.js';
-import { createMissing } from '../src/missing.js';
-import { createImageAdapter } from '../src/host/images.js';
-import { createFilesystemAdapter } from '../src/host/filesystem.js';
+import { lab } from './helpers/moved.js';
 import { parseMounts } from '../src/host/drives.js';
 
 const limit = { timeout: 20000 };
-// A picture with enough detail to have a fingerprint; `seed` makes it its own.
-function picture(seed, width = 320, height = 240) {
-  const bars = Array.from({ length: 12 }, (_, i) => `<rect x="${(i % 4) * 80}" y="${Math.floor(i / 4) * 80}" width="80" height="80" fill="hsl(${(seed * 67 + i * i * 41) % 360},70%,${20 + ((seed * 13 + i * 29) % 60)}%)"/>`).join('');
-  return sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240" width="${width}" height="${height}">${bars}</svg>`)).png().toBuffer();
-}
-
-async function lab(t) {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'kiyoku-missing-')));
-  const volumes = path.join(root, 'Volumes'); await mkdir(volumes);
-  const mac = { drives: [], opened: [], beforeRead: null };
-  const real = createFilesystemAdapter();
-  const filesystem = {
-    ...real, volumes, drives: async () => mac.drives.map(({ name, network = true }) => ({ path: path.join(volumes, name), network })),
-    open: (file, ...rest) => { mac.opened.push(file); return real.open(file, ...rest); },
-    readdir: async (directory, ...rest) => { await mac.beforeRead?.(directory); return real.readdir(directory, ...rest); },
-  };
-  const said = [];
-  const events = { broadcast: (type, data) => said.push([type, data]) };
-  const store = new Store(root, 'library');
-  const assets = new AssetRepository(store, { filesystem, images: createImageAdapter({ timeoutMs: 8000 }) }, events);
-  await assets.ready();
-  const sources = new Sources(store, assets, { ...events, intervalMs: 3600000, recheckMs: 3600000 });
-  await sources.ready();
-  const missing = createMissing({ store, assets, sources, ...events });
-  t.after(async () => { await missing.close(); await sources.close(); await assets.tail; await rm(root, { recursive: true, force: true }); });
-  const folder = async (...names) => { const place = path.join(root, ...names); await mkdir(place, { recursive: true }); return place; };
-  const put = async (place, name, seed = 1) => { const file = path.join(place, name); await sharp(await picture(seed)).png().toFile(file); return file; };
-  const watch = async (place) => { const source = await sources.add(place); await sources.scan(source.id); return source; };
-  // Two looks: the second is what settles that a file has really gone.
-  const settle = async (source) => { await sources.scan(source.id); await sources.scan(source.id); };
-  const move = async (from, to) => { await copyFile(from, to); await unlink(from); };
-  const plug = async (name, network = true) => { mac.drives.push({ name, network }); return folder('Volumes', name); };
-  const unplug = (name) => { mac.drives = mac.drives.filter((drive) => drive.name !== name); };
-  const at = (image) => path.relative(root, image.sourcePath);
-  const image = (name) => store.images.find((entry) => entry.originalName === name);
-  return { root, volumes, mac, said, store, assets, sources, missing, folder, put, watch, settle, move, plug, unplug, at, image };
-}
 
 test('macOS\'s list of drives is read, network ones told apart', () => {
   const text = `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
@@ -97,11 +54,11 @@ test('a drive that goes during a scan changes nothing but its own state', limit,
   assert.equal(f.sources.get(source.id).status, 'offline'); assert.ok(!f.store.images[0].missingSince);
 });
 
-test('a copy elsewhere does not take over an image whose drive is away', limit, async (t) => {
+test('a copy elsewhere stands in for an image whose drive is away', limit, async (t) => {
   const f = await lab(t); const drive = await f.plug('Archive'); await f.put(drive, 'one.png'); const source = await f.watch(drive);
   const id = f.store.images[0].id; const local = await f.folder('Local'); await copyFile(path.join(drive, 'one.png'), path.join(local, 'copy.png'));
   f.unplug('Archive'); await rename(drive, path.join(f.root, 'away')); await f.settle(source); await f.watch(local);
-  assert.equal(f.store.images.length, 2); assert.equal(f.at(f.store.images.find((image) => image.id === id)), 'Volumes/Archive/one.png');
+  assert.deepEqual(f.store.images.map((image) => [image.id, f.at(image), image.availability]), [[id, 'Local/copy.png', 'available']]);
 });
 
 test('a folder that has moved is not found, and its images are missing', limit, async (t) => {
@@ -133,8 +90,7 @@ test('copied first, original deleted later: one entry with what both had', limit
   const id = f.store.images[0].id; const mood = f.store.createCollection('Mood'), trip = f.store.createCollection('Trip');
   f.store.setLabels(id, ['red'], { kind: 'human' }); f.store.addToCollection(mood.id, [id]);
   await copyFile(file, path.join(b, 'one.png')); await f.watch(b);
-  const copy = f.store.images.find((image) => image.id !== id).id; f.store.setLabels(copy, ['blue'], { kind: 'human' }); f.store.addToCollection(trip.id, [copy]);
-  assert.equal(f.store.images.length, 2, 'two live copies stay two');
+  const { id: copy } = await f.again(path.join(b, 'one.png')); f.store.setLabels(copy, ['blue'], { kind: 'human' }); f.store.addToCollection(trip.id, [copy]);
   await unlink(file); await f.sources.scan(source.id); assert.equal(f.store.images.length, 2, 'not before it is certain');
   await f.sources.scan(source.id);
   assert.deepEqual(f.store.images.map((image) => [image.id, f.at(image), image.availability, Boolean(image.missing)]), [[id, 'B/one.png', 'available', false]]);
@@ -211,16 +167,17 @@ test('likely folders come first, and the look ends once everything is found', li
   const there = await f.folder('B', 'Mac', 'Desktop', 'Shots');
   for (const n of [1, 2]) { await f.move(path.join(a, `${n}.png`), path.join(there, `${n}.png`)); await utimes(path.join(there, `${n}.png`), when, when); }
   for (let i = 0; i < 40; i++) await f.put(await f.folder('B', 'Mac', 'Work', `w${i}`, 'deep'), 'x.png', 7);
-  await f.settle(source); const read = []; f.mac.beforeRead = (place) => { read.push(path.relative(b, place)); };
+  await f.settle(source); const read = []; // Other folders answer slowly, so the order does not hang on how busy this computer is.
+  f.mac.beforeRead = async (place) => { read.push(path.relative(b, place)); if (/w\d/.test(place)) await new Promise((resolve) => setTimeout(resolve, 50)); };
   const found = await f.missing.find(b); assert.deepEqual([found.found, found.others], [2, 0]);
-  assert.ok(read.indexOf('Mac/Desktop/Shots') < 6, read.join(' ')); assert.ok(read.length < 40, `${read.length} folders read`);
+  assert.ok(read.indexOf('Mac/Desktop/Shots') < 14, read.join(' ')); assert.ok(read.length < 40, `${read.length} folders read`);
   assert.equal((await f.missing.reconnect()).left, 0);
 });
 
 test('two missing copies are both looked for, and a small folder still counts its other images', limit, async (t) => {
   const f = await lab(t); const a = await f.folder('A'), when = new Date('2026-03-04T05:06:07Z'); const source = await f.watch(a);
   const make = async (...at) => { const file = await f.put(await f.folder(...at), 'same.png', 1); await utimes(file, when, when); return file; };
-  const gone = [await make('A', 'x'), await make('A', 'y')]; await f.sources.scan(source.id); assert.equal(f.store.images.length, 2);
+  const gone = [await make('A', 'x'), await make('A', 'y')]; await f.sources.scan(source.id); await f.again(Object.keys(f.store.cache.copies)[0]); assert.equal(f.store.images.length, 2);
   await make('B', 'x'); await make('B', 'z', 'far', 'away'); await f.put(await f.folder('B'), 'other.png', 5);
   for (const file of gone) await unlink(file); await f.settle(source);
   assert.equal((await f.missing.find(path.join(f.root, 'B'))).found, 2); await f.missing.reconnect();
@@ -237,7 +194,7 @@ test('the same name is preferred, then the shortest path', limit, async (t) => {
 });
 
 test('two missing copies and one file become one image', limit, async (t) => {
-  const f = await lab(t); const a = await f.folder('A'), b = await f.folder('B'); const file = await f.put(a, 'one.png'); await copyFile(file, path.join(a, 'two.png')); const source = await f.watch(a);
+  const f = await lab(t); const a = await f.folder('A'), b = await f.folder('B'); const file = await f.put(a, 'one.png'); await copyFile(file, path.join(a, 'two.png')); const source = await f.watch(a); await f.again(Object.keys(f.store.cache.copies)[0]);
   assert.equal(f.store.images.length, 2); await copyFile(file, path.join(b, 'one.png')); await unlink(file); await unlink(path.join(a, 'two.png')); await f.settle(source);
   const found = await f.missing.find(b); assert.equal(found.found, 2); await f.missing.reconnect();
   assert.deepEqual(f.store.images.map((image) => f.at(image)), ['B/one.png']);
@@ -253,7 +210,7 @@ test('undo also gives each image back what it was ruled out of', limit, async (t
 });
 
 test('notes follow a file that moved, and undo gives each image its own back', limit, async (t) => {
-  const f = await lab(t); const a = await f.folder('A'), b = await f.folder('B'); const file = await f.put(a, 'one.png'); await copyFile(file, path.join(a, 'two.png')); const source = await f.watch(a);
+  const f = await lab(t); const a = await f.folder('A'), b = await f.folder('B'); const file = await f.put(a, 'one.png'); await copyFile(file, path.join(a, 'two.png')); const source = await f.watch(a); await f.again(Object.keys(f.store.cache.copies)[0]);
   const [one, two] = f.store.images.map((image) => image.id), texts = (id) => f.store.notesOf(id).map((note) => note.text);
   f.store.addNote(one, { x: 0.1, y: 0.2, text: 'first' }); f.store.addNote(two, { x: 0.3, y: 0.4, text: 'second' });
   await copyFile(file, path.join(b, 'one.png')); await unlink(file); await unlink(path.join(a, 'two.png')); await f.settle(source);
@@ -262,7 +219,7 @@ test('notes follow a file that moved, and undo gives each image its own back', l
 });
 
 test('undoing a reconnect keeps what was written, changed or deleted in notes since', limit, async (t) => {
-  const f = await lab(t); const a = await f.folder('A'), b = await f.folder('B'); const file = await f.put(a, 'one.png'); await copyFile(file, path.join(a, 'two.png')); const source = await f.watch(a);
+  const f = await lab(t); const a = await f.folder('A'), b = await f.folder('B'); const file = await f.put(a, 'one.png'); await copyFile(file, path.join(a, 'two.png')); const source = await f.watch(a); await f.again(Object.keys(f.store.cache.copies)[0]);
   const [one, two] = f.store.images.map((image) => image.id), texts = (id) => f.store.notesOf(id).map((note) => note.text), at = { x: 0.1, y: 0.2 };
   const first = f.store.addNote(one, { ...at, text: 'first' }), second = f.store.addNote(two, { ...at, text: 'second' });
   await copyFile(file, path.join(b, 'one.png')); await unlink(file); await unlink(path.join(a, 'two.png')); await f.settle(source);

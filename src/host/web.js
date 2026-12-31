@@ -6,6 +6,8 @@ import { createFolderPicker } from './folder-picker.js';
 import { createImageAdapter } from './images.js';
 import { createFolderCheck, openPrivacySettings } from './folder-check.js';
 import { createRecogniser } from './recogniser.js';
+import { createIndexSearch, createScreenshotFolder } from './index-search.js';
+import { createWhereNow } from './where-now.js';
 
 // A host is everything that differs between the web build and the desktop
 // build. `createServer(host)` in ../server.js takes one and knows nothing
@@ -22,11 +24,18 @@ import { createRecogniser } from './recogniser.js';
 //   ai                      optional features, or absent; see createServer
 //   images                  image decoding and derivation (sharp)
 //   filesystem              file access, so tests can stand in for it
-//   chooseFolder            native folder chooser, where the platform has one
+//   chooseFolder            native window for choosing a folder, or with
+//                           `many` several folders or images, where there
+//                           is one
 //   folderCheck             asks the system about a folder from outside the app,
 //                           or null where nothing asks
 //   openPrivacySettings     shows where that answer can be changed
 //   recognise               reads images on this computer, or null
+//   index                   asks this computer's search index where images
+//                           are, or null
+//   whereNow                where files with these numbers on their disk are
+//                           now, or null
+//   screenshotFolder        where screenshots are saved, or null
 //   capabilities            what the frontend may offer, sent in /api/state
 //
 // Paths resolve against the working directory, so `npm start` from the
@@ -68,6 +77,9 @@ export function createWebHost() {
     folderCheck,
     openPrivacySettings: folderCheck && openPrivacySettings,
     recognise: createRecogniser(),
+    index: createIndexSearch(),
+    whereNow: createWhereNow(),
+    screenshotFolder: createScreenshotFolder(),
 
     // Everything the desktop build will add. The frontend reads these from
     // /api/state and hides what is not offered, so there is no

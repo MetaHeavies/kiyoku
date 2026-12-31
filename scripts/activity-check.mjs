@@ -19,10 +19,9 @@ export async function checkActivity(browser) {
   try {
     const errors = []; page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}`); await page.waitForFunction(() => window.App?.state.images);
-    if (await page.locator('#welcome').evaluate((el) => el.open)) { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('#welcome').open); }
     const card = page.locator('#activity'), says = (text) => card.getByText(text, { exact: true }).waitFor(), gone = () => card.waitFor({ state: 'hidden' });
     const seen = () => page.evaluate(() => { const list = window.seen = []; new MutationObserver(() => { const text = document.querySelector('.activity__line').textContent.replace(/\s+/g, ' ').trim(); if (text !== list.at(-1)) list.push(text); }).observe(document.querySelector('#activity'), { subtree: true, childList: true, characterData: true, attributes: true }); });
-    const add = async () => { await page.locator('#add-toggle').click(); await page.locator('#add-folder').click(); };
+    const add = async () => { await page.locator('#add-open').click(); await page.locator('#found [data-add="folders"]').click(); };
     await gone(); assert.equal(await page.locator('.topbar #pipeline-status').count(), 0, 'nothing in the header');
 
     // An empty folder says it is watched, and that nothing is in it.

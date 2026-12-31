@@ -33,30 +33,20 @@ const fixture = createServer({
 });
 await fixture.ready;
 
-// The welcome tour carries on while macOS waits for an answer.
+// Kiyoku carries on while macOS waits for an answer, and says what it needs.
 async function checkFolders(page) {
-  await page.locator('#welcome').waitFor(); await page.locator('#welcome-next').click();
-  assert.match(await page.locator('#welcome-macos').textContent(), /You can carry on here/);
-  const row = (name) => page.locator('#welcome-suggestions li').filter({ has: page.locator('strong', { hasText: new RegExp(`^${name}$`) }) });
-  await row('Desktop').getByRole('button').click();
-  await row('Desktop').getByText('Awaiting permission').waitFor();
-  await row('Downloads').getByRole('button').click();
+  const library = page.locator('#settings-dialog');
+  await page.getByRole('heading', { name: 'Add images to your library' }).waitFor();
+  for (const folder of [desktop, downloads]) await page.request.post('/api/sources', { data: { path: folder } });
+  await page.getByText(/^macOS is asking about .*Desktop.*\. Choose Allow\.$/).waitFor();
   assert.equal((await page.request.get('/api/state')).status(), 200, 'the app still answers');
-  await answer(page, desktop, 'refused');
-  await row('Desktop').getByText('Folder access denied by macOS').waitFor();
-  await answer(page, downloads, 'ready'); await row('Downloads').getByText('Added · 1').waitFor();
-  await page.screenshot({ path: path.join(tmpdir(), 'kiyoku-welcome-refused.png') });
-  await page.setViewportSize({ width: 390, height: 800 });
-  assert.ok(await page.evaluate(() => { const list = document.querySelector('#welcome-suggestions'); return list.scrollWidth <= list.clientWidth && document.querySelector('#welcome').scrollWidth <= document.querySelector('#welcome').clientWidth; }), 'a refused folder fits a phone');
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await row('Desktop').getByRole('button', { name: 'Open System Settings' }).click();
-  while (!mac.settings) await page.waitForTimeout(20);
   let release; mac.hold = new Promise((resolve) => { release = resolve; });
-  await row('Desktop').getByRole('button', { name: 'Try again with Desktop' }).click(); await answer(page, desktop, 'ready');
-  await row('Desktop').getByText('Added · 2').waitFor();
-  await page.locator('#welcome-next').click(); await page.getByText('Already working, for free').waitFor();
-  await page.screenshot({ path: path.join(tmpdir(), 'kiyoku-welcome-free.png') });
-  await page.locator('#welcome-next').click(); await page.locator('#welcome').waitFor({ state: 'hidden' });
+  await answer(page, desktop, 'refused'); await answer(page, downloads, 'refused');
+  await page.getByText('macOS is not letting Kiyoku open Desktop and Downloads.').waitFor();
+  await page.locator('#empty-allow').click(); while (!mac.settings) await page.waitForTimeout(20);
+  await page.evaluate(() => Settings.open('library')); await library.getByRole('button', { name: 'Try again with Desktop' }).click(); await answer(page, desktop, 'ready');
+  await library.getByRole('button', { name: 'Try again with Downloads' }).click(); await answer(page, downloads, 'ready');
+  await page.waitForFunction(() => App.state.images.length === 3); await page.keyboard.press('Escape'); await library.waitFor({ state: 'hidden' });
   // A search says what is left to read, and stops saying it.
   await page.locator('#search-input').fill('zebra'); await page.getByText(/^Still reading \d images?, so more may turn up\.$/).waitFor();
   release(); mac.hold = null; await page.locator('#reading-left').waitFor({ state: 'hidden' }); await page.locator('#search-input').fill('');
@@ -121,7 +111,7 @@ async function checkSettings(page) {
   await toggle.focus(); await page.keyboard.press('Space'); await page.getByText('Off. Existing results are retained.').waitFor();
   assert.equal(fixture.settings.snapshot().reading.on, false);
   await toggle.click(); await page.getByText('All images processed').waitFor();
-  // Settings says the same about a folder as the welcome tour does.
+  // Settings says the same about a folder as the first screen does.
   await page.locator('#tab-library').click(); const library = page.locator('#settings-dialog, dialog[open]').first();
   fixture.access.forget(desktop); fixture.sources.scan(fixture.store.cache.sources.find((source) => source.path === desktop).id);
   await library.getByText(/Awaiting permission/).waitFor(); await answer(page, desktop, 'refused');

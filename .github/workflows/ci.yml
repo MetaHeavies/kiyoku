@@ -21,6 +21,7 @@ jobs:
       - run: node scripts/setup-check.mjs
       - run: node scripts/missing-check.mjs
       - run: node scripts/agents-check.mjs
+      - run: node scripts/found-check.mjs
       - run: node scripts/library-check.mjs
       - run: node scripts/browser-check.mjs
         env:

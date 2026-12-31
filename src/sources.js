@@ -5,12 +5,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { IMAGE_EXTENSIONS, inside } from './assets.js';
 import { ValidationError } from './errors.js';
 import { createAccess } from './access.js';
+import { passedOver, isProject } from './rules.js';
 
-const signature = (info) => `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
+export const signature = (info) => `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
 // A drive gets a new number each time it connects, so that part of a signature
 // is not compared. `loose` leaves the file's own number out as well: some
 // shared folders hand out new ones after reconnecting.
-const unchanged = (before, after, loose) => {
+export const unchanged = (before, after, loose) => {
   const [, ino, ...rest] = before?.split(':') ?? [], [, now, ...current] = after.split(':');
   return rest.join() === current.join() && (loose || ino === now);
 };
@@ -20,16 +21,18 @@ export const prefer = (image) => (a, b) => {
   const named = (file) => Number(path.basename(file) !== path.basename(image.sourcePath));
   return named(a) - named(b) || a.length - b.length || a.localeCompare(b);
 };
-// What an image no longer carries once its file is found.
-export const FOUND = { missing: undefined, missingSince: undefined, missingAsked: undefined };
+// What an image no longer carries once its file is found. `missingKept` is one
+// whose reconnection was undone: Kiyoku leaves it alone from then on.
+export const FOUND = { missing: undefined, missingSince: undefined, missingAsked: undefined, missingKept: undefined };
 export class Sources {
   constructor(store, assets, { broadcast = () => {}, intervalMs = 60000, recheckMs = 5000, networkMs = 15 * 60000 } = {}) {
     this.store = store; this.assets = assets; this.broadcast = broadcast; this.intervalMs = intervalMs; this.recheckMs = recheckMs; this.networkMs = networkMs;
     this.fs = assets.host.filesystem ?? createFilesystemAdapter();
     this.access = assets.access ?? createAccess();
-    this.running = new Map(); this.watchers = new Map(); this.timers = new Map(); this.stops = new Map(); this.counting = new Set(); this.closed = false;
+    this.running = new Map(); this.watchers = new Map(); this.timers = new Map(); this.stops = new Map(); this.counting = new Map(); this.copies = assets.copies; this.unsaid = new Set(); this.closed = false;
   }
   async ready() {
+    if (this.copies.tidy()) this.broadcast('library:changed');
     // Folders read before go first: they are the least likely to raise a
     // question, and one unanswered question holds up the folders behind it.
     const live = this.store.cache.sources.filter((source) => !source.paused && source.status !== 'removed');
@@ -98,6 +101,7 @@ export class Sources {
       const source = this.get(id), from = source.path;
       const moved = (file) => (inside(from, file) ? path.join(directory, path.relative(from, file)) : file);
       for (const image of this.store.images) if (image.sourceId === id) image.sourcePath = moved(image.sourcePath);
+      this.copies.move(id, moved);
       Object.assign(source, { path: directory, excludedPaths: (source.excludedPaths ?? []).map(moved), ...values });
       this.store._save('sources'); this.store._save('images');
     }));
@@ -151,10 +155,43 @@ export class Sources {
     const source = this.get(id);
     return { source, already: before.get(id) === source.path, looked: looked && source.status === 'ready' };
   }
+  // Chosen images stay where they are. One in a folder that is watched belongs
+  // to it; for the others their folder joins, for its chosen images only.
+  async addFiles(files, { told = () => {} } = {}) {
+    const result = { added: 0, already: 0, errors: [] };
+    for (const [i, value] of files.entries()) {
+      try {
+        if (!IMAGE_EXTENSIONS.has(path.extname(value).toLowerCase())) throw new ValidationError('It is not an image Kiyoku can read.');
+        const answer = await this.access.soon(path.dirname(value));
+        if (answer !== 'ready' && answer !== 'missing') throw new ValidationError(answer === 'refused' ? 'macOS is not letting Kiyoku read it. Allow it in System Settings.' : 'macOS is asking whether Kiyoku can read it. Answer, then add it again.');
+        const directory = await this.folderAt(path.dirname(value)), file = path.join(directory, path.basename(value));
+        const live = this.store.cache.sources.filter((source) => source.status !== 'removed');
+        if (this.store.images.some((image) => image.sourcePath === file && !image.missing && live.some((source) => source.id === image.sourceId))) { result.already++; continue; }
+        const info = await this.fs.stat(file), known = await this.adoptable({ file, signature: signature(info), fileKey: `${info.dev}:${info.ino}`, size: info.size });
+        const [home] = live.filter((source) => (source.only ? source.path === directory : inside(source.path, file))).sort((a, b) => b.path.length - a.path.length);
+        const source = home ?? { id: randomUUID(), path: directory, name: path.basename(directory), paused: false, status: 'ready', excludedPaths: [], errors: [], createdAt: new Date().toISOString(), only: 'known' };
+        if (home) this.welcome(home.id, file);
+        else this.store.transaction(() => { this.store.cache.sources.push(source); this.store._save('sources'); });
+        // A folder that joined for nothing leaves again.
+        const leave = () => { if (!home) this.store.transaction(() => { this.copies.prune(source.id, () => false); this.store.cache.sources = this.store.cache.sources.filter((entry) => entry.id !== source.id); this.store._save('sources'); }); };
+        let done;
+        try { done = await this.assets.ingest(file, { source, existingId: known?.id }); } catch (error) { leave(); throw error; }
+        if (done.duplicate) { leave(); result.already++; continue; }
+        result.added++;
+      } catch (error) { result.errors.push({ name: path.basename(value), error: GONE.includes(error.code) ? 'It is no longer there.' : error.message }); }
+      finally { told(i + 1); }
+    }
+    this.broadcast('library:changed'); this.broadcast('sources:changed');
+    return result;
+  }
   watchSource(source) {
-    if (this.watchers.has(source.id) || this.closed) return;
+    // One that joined for known images only gets the regular look: it can be as
+    // wide as the home folder, where something is always being saved.
+    if (this.watchers.has(source.id) || this.closed || source.only) return;
     try {
-      const watcher = this.fs.watch(source.path, { recursive: true }, () => {
+      const watcher = this.fs.watch(source.path, { recursive: true }, (event, name) => {
+        // Kiyoku saving something in a folder around its library is not news.
+        if (name && inside(this.assets.canonicalRoot ?? this.store.root, path.join(source.path, String(name)))) return;
         this.soon(source.id, 500);
       });
       watcher.on('error', () => { watcher.close(); this.watchers.delete(source.id); });
@@ -183,6 +220,7 @@ export class Sources {
     await this.pause(id, true);
     await this.running.get(id);
     await this.assets.removeWhere((image) => image.sourceId === id, { alongside: () => {
+      this.copies.release(id, prefer);
       this.get(id).status = 'removed'; this.store._save('sources');
     } });
   }
@@ -198,6 +236,7 @@ export class Sources {
     await this.assets.removeWhere(() => true, { alongside: () => {
       for (const source of this.store.cache.sources) source.status = 'removed';
       this.store.cache.collections = [];
+      this.copies.clear();
       this.store._save('sources'); this.store._save('collections');
     } });
   }
@@ -220,7 +259,8 @@ export class Sources {
     if (this.running.has(id)) return this.running.get(id);
     const operation = this.scanOnce(id).finally(() => {
       this.running.delete(id);
-      if (this.counting.delete(id)) this.broadcast('sources:adding', { id, finished: true });
+      const already = this.counting.get(id);
+      if (this.counting.delete(id)) this.broadcast('sources:adding', { id, finished: true, already });
     });
     this.running.set(id, operation); return operation;
   }
@@ -235,7 +275,7 @@ export class Sources {
       Object.assign(this.get(id), { status, errors: [{ error: message }], lastScanAt: new Date().toISOString() });
       if (status === 'gone') this.miss(id, images);
       else for (const image of images) image.availability = 'unavailable';
-      if (status === 'gone') this.join(id);
+      this.join(id, status !== 'gone');
       this.store._save('sources'); this.store._save('images');
     });
     this.broadcast('library:changed'); this.broadcast('sources:changed');
@@ -252,8 +292,10 @@ export class Sources {
     if (first && !this.closed) this.soon(id, this.recheckMs);
   }
   // Copied elsewhere first, and the original deleted later: the copy becomes
-  // the image's file, and one entry keeps what both had.
-  join(id) {
+  // the image's file, and one entry keeps what both had. A copy also stands in
+  // while a drive is `away`.
+  join(id, away = false) {
+    this.copies.standIn(this.store.images.filter((image) => image.sourceId === id && (image.missing || (away && image.availability === 'unavailable'))), prefer);
     for (const image of this.store.images.filter((entry) => entry.sourceId === id && entry.missing)) {
       const copies = this.store.images.filter((entry) => entry.hash === image.hash && entry.availability === 'available' && entry.ownership === 'referenced');
       const [file] = copies.map((entry) => entry.sourcePath).sort(prefer(image));
@@ -272,7 +314,11 @@ export class Sources {
     const files = []; const errors = []; const inaccessible = [];
     this.assets.folders.clear();
     // A folder that joined for its missing images only is read where they are.
-    const holds = source.only === 'known' ? this.store.images.filter((image) => image.sourceId === id).map((image) => image.sourcePath) : null;
+    const holds = source.only === 'known' ? [...this.store.images.filter((image) => image.sourceId === id).map((image) => image.sourcePath), ...this.copies.of(id)] : null;
+    // Every folder that holds an image of this source already. The rules for
+    // what is left out never take one of those away.
+    const homes = new Set();
+    for (const image of this.store.images) if (image.sourceId === id) for (let place = path.dirname(image.sourcePath); place.length >= source.path.length && !homes.has(place); place = path.dirname(place)) homes.add(place);
     let stopped = false;
     const visit = async (directory) => {
       let entries;
@@ -285,17 +331,18 @@ export class Sources {
         if (answer === 'refused') throw Object.assign(new Error('macOS is not letting Kiyoku read this folder.'), { code: 'EPERM' });
         entries = await this.fs.readdir(directory, { withFileTypes: true });
       } catch (error) { if (directory === source.path) throw error; inaccessible.push(directory); errors.push({ path: directory, error: error.message }); return; }
+      if (directory !== source.path && !homes.has(directory) && isProject(entries.map((entry) => entry.name))) return;
       const folders = [], images = [];
       for (const entry of entries) {
         const file = path.join(directory, entry.name);
         if (inside(this.assets.canonicalRoot ?? this.store.root, file)) continue;
         if (entry.isSymbolicLink()) continue;
-        if (entry.isDirectory()) { if (!/\.(app|photoslibrary)$/i.test(entry.name) && (!holds || holds.some((place) => inside(file, place)))) folders.push(file); }
+        if (entry.isDirectory()) { if ((homes.has(file) || !passedOver(file)) && (!holds || holds.some((place) => inside(file, place)))) folders.push(file); }
         else if (entry.isFile() && IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase()) && !source.excludedPaths?.includes(file)) images.push(file);
       }
       const found = new Map();
       await crowd([...images], async (file) => {
-        if (source.network) await this.assets.near.quiet(); // opening an image goes first
+        if (source.network) await this.assets.lane.quiet(); // opening an image goes first
         if (this.closed || this.get(id)?.paused) return;
         try { const info = await this.fs.stat(file); found.set(file, { file, signature: signature(info), fileKey: `${info.dev}:${info.ino}`, size: info.size }); }
         catch (error) { inaccessible.push(file); errors.push({ path: file, error: error.message }); }
@@ -321,9 +368,10 @@ export class Sources {
     // How many are new, so the page can count them in.
     const mine = this.store.images.filter((image) => image.sourceId === id);
     const known = new Set(mine.flatMap((image) => [image.sourcePath, image.fileKey]));
-    const fresh = new Set(source.only === 'known' ? [] : files.filter((entry) => !known.has(entry.file) && !known.has(entry.fileKey) && !this.assets.listedElsewhere(id, entry.file)).map((entry) => entry.file));
+    const fresh = new Set(source.only === 'known' ? [] : files.filter((entry) => !known.has(entry.file) && !known.has(entry.fileKey) && !this.assets.listedElsewhere(id, entry.file) && !this.copies.imageAt(entry.file, entry.signature)).map((entry) => entry.file));
     const count = { done: 0, total: fresh.size };
-    if (fresh.size) { this.counting.add(id); this.broadcast('sources:adding', { id, ...count }); }
+    if (fresh.size) { this.counting.set(id, 0); this.broadcast('sources:adding', { id, ...count }); }
+    let others = 0; // images a folder has beside the ones it joined for
     for (const entry of files) {
       if (this.closed || this.get(id)?.paused) return;
       if (this.get(id)?.excludedPaths?.includes(entry.file)) continue;
@@ -331,17 +379,27 @@ export class Sources {
       if (!image) {
         // Folders can hold one another. Whichever listed a file first keeps it.
         if (this.assets.listedElsewhere(id, entry.file)) continue;
+        // A copy of an image the library has. It steps in if that one is out of
+        // reach, but not while its file may only be being saved.
+        const same = this.copies.imageAt(entry.file, entry.signature);
+        if (same) {
+          if (same.availability !== 'available' && (same.missing || !same.missingSince)) this.store.transaction(() => this.copies.takeOver(same, entry.file, { sourceId: id, signature: entry.signature }));
+          continue;
+        }
         const moved = this.store.images.filter((image) => image.sourceId === id && !paths.has(image.sourcePath) && image.fileKey === entry.fileKey);
         if (moved.length === 1) image = moved[0];
         else if (!moved.length) image = await this.adoptable(entry);
       }
-      if (!image && this.get(id)?.only === 'known') continue;
+      if (!image && this.get(id)?.only === 'known') { others++; continue; }
       const available = image?.availability === 'available';
       if (image?.thumbnail && image.sourcePath === entry.file && (available || image.stages?.indexed?.status !== 'error') && unchanged(image.sourceSignature, entry.signature, !available)) {
         if (!available || image.sourceSignature !== entry.signature) familiar.set(image.id, entry);
         continue;
       }
-      try { await this.assets.ingest(entry.file, { source: this.get(id), existingId: image?.id }); }
+      try {
+        const { duplicate } = await this.assets.ingest(entry.file, { source: this.get(id), existingId: image?.id });
+        if (duplicate && this.counting.has(id)) this.counting.set(id, this.counting.get(id) + 1);
+      }
       catch (error) {
         if (this.away(source.path, await this.drives(source.path))) return this.lost(id, 'offline', AWAY);
         errors.push({ path: entry.file, error: error.message });
@@ -367,18 +425,19 @@ export class Sources {
         else if (inaccessible.some((place) => inside(place, image.sourcePath))) image.availability = 'unavailable';
         else absent.push(image);
       }
+      this.copies.prune(id, (file) => paths.has(file) || inaccessible.some((place) => inside(place, file)));
       this.miss(id, absent); this.join(id);
-      Object.assign(this.get(id), { status: 'ready', lastScanAt: new Date().toISOString(), discovered: files.length, errors: errors.slice(0, 100), errorCount: errors.length });
+      Object.assign(this.get(id), { status: 'ready', lastScanAt: new Date().toISOString(), discovered: files.length, others, errors: errors.slice(0, 100), errorCount: errors.length });
       this.store._save('images'); this.store._save('sources');
     });
     this.broadcast('library:changed'); this.broadcast('sources:changed');
-    if (back) this.broadcast('missing:reconnected', { count: back });
+    // Unless someone who knows more, such as where to, says it.
+    if (back && !this.unsaid.has(id)) this.broadcast('missing:reconnected', { count: back });
   }
   // A file new to this location may be one the library already knows: moved
   // here from another source, or the original of an imported copy. Adopting
   // that record keeps its description, tags and collections. Only a record
-  // whose own location is gone (or that is still a copy) can be adopted, so
-  // a second live copy of the same content stays a separate image.
+  // whose own location is gone (or that is still a copy) can be adopted.
   async adoptable(entry) {
     const gone = async (image) => {
       if (image.ownership !== 'referenced') return true;

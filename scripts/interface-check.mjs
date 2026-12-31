@@ -281,14 +281,12 @@ export async function checkBarSystem(page) {
   }).map((el) => el.id || el.name));
   assert.deepEqual(quiet, [], 'fields that show nothing when focused');
 
-  await page.locator('#add-toggle').click();
-  // The plus is a circle, smaller than the bar, with its menu just below it.
-  const plus = await page.evaluate(() => { const el = document.querySelector('#add-toggle'), css = getComputedStyle(el), b = el.getBoundingClientRect(), m = document.querySelector('#add-menu').getBoundingClientRect(); return { round: b.width === b.height && [css.borderTopLeftRadius, css.borderBottomLeftRadius].every((v) => v === '50%'), smaller: b.height <= document.querySelector('#search-query').getBoundingClientRect().height - 6, below: m.top - b.bottom }; });
-  assert.ok(plus.round && plus.smaller && plus.below > 2 && plus.below < 12, JSON.stringify(plus));
-  assert.equal(await page.locator('#add-toggle').innerText(), ''); assert.equal(await page.locator('#add-toggle').getAttribute('aria-label'), 'Add');
-  assert.deepEqual((await page.locator('#add-menu').innerText()).split('\n').filter(Boolean), ['Add folder', 'Add images']);
-  const chooser = page.waitForEvent('filechooser'); await page.locator('#add-images').press('Enter'); await chooser;
-  await page.evaluate(() => { document.querySelector('#add-menu').hidePopover(); document.activeElement.blur(); });
+  // Add stands out in the bar, a little lower than it, and opens one window.
+  const add = await page.locator('#add-open').evaluate((el) => ({ text: el.textContent.trim(), smaller: el.offsetHeight <= document.querySelector('#search-query').offsetHeight - 6 }));
+  assert.deepEqual(add, { text: 'Add', smaller: true });
+  await page.locator('#add-open').click(); await page.locator('#found[open]').waitFor();
+  const chooser = page.waitForEvent('filechooser'); await page.locator('#found [data-add="images"]').press('Enter'); await chooser;
+  await page.locator('#found').waitFor({ state: 'hidden' }); await page.evaluate(() => document.activeElement.blur());
 
   for (const [what, values] of Object.entries(parts)) assert.equal(values.length, 1, `${what}: ${values.join(' | ')}`);
 
@@ -367,7 +365,7 @@ export async function checkSearchTools(page) {
 // deliver the toggle event later than that, so hold the event back.
 export async function checkMenuPlacement(page) {
   const gap = await page.evaluate(async () => {
-    const button = document.querySelector('#add-toggle'), menu = document.querySelector('#add-menu');
+    const button = document.querySelector('#filters-toggle'), menu = document.querySelector('#filters-menu');
     const hold = (event) => event.stopImmediatePropagation();
     addEventListener('toggle', hold, true);
     button.click();

@@ -49,11 +49,10 @@ export async function checkMotion(page) {
   assert.ok(await page.locator('#filters-menu').evaluate((el) => el.matches(':popover-open') && el.getAnimations().length === 0));
   await away(page); await page.waitForTimeout(250);
 
-  // The plus has no edge to join: its menu grows from the corner by it.
-  seen = await during(page, () => page.locator('.topbar__add').click());
-  has(seen, 'add-menu opacity'); has(seen, 'add-menu transform');
-  assert.equal(await page.locator('#add-menu').evaluate((el) => { const [x, y] = getComputedStyle(el).transformOrigin.split(' ').map(parseFloat); return y === 0 && Math.round(x) === el.offsetWidth; }), true, 'from the top right corner');
-  await away(page); await page.waitForTimeout(250);
+  // Adding opens a window, which comes forward.
+  seen = await during(page, () => page.locator('#add-open').click());
+  has(seen, 'found opacity'); has(seen, 'found transform');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(250);
 
   // A message rises into place and leaves faster than it came.
   seen = await during(page, () => page.evaluate(() => Collections.toast('Hello', { label: 'Undo', run() {} })));

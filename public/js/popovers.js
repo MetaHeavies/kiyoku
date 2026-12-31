@@ -12,9 +12,8 @@
 
   const anchorOf = (popover) => anchors.get(popover) ?? document.querySelector(`[popovertarget="${popover.id}"]`);
   // In the top bar a menu grows out of its button, with no gap between them.
-  // The round plus has no edge to join, so its menu sits just below.
   // An anchor can also be a bare position, which has nothing to join.
-  const joins = (anchor) => Boolean(anchor?.closest?.('.topbar')) && !anchor.matches('.topbar__add');
+  const joins = (anchor) => Boolean(anchor?.closest?.('.topbar'));
   function place(popover, to) {
     if (to) anchors.set(popover, to);
     const anchor = anchorOf(popover);

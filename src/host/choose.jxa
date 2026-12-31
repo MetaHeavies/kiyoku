@@ -1,0 +1,25 @@
+// The macOS window for choosing. It asks for one folder, or with the word
+// `folders` or `images` for any number of those. Nothing else is passed in.
+ObjC.import('AppKit');
+ObjC.import('Foundation');
+
+function run(argv) {
+  const images = argv[0] === 'images', many = images || argv[0] === 'folders';
+  const application = $.NSApplication.sharedApplication;
+  application.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  const previous = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+  const panel = $.NSOpenPanel.openPanel;
+  panel.message = images ? 'Choose the images to add' : many ? 'Choose the folders to add' : 'Choose a folder';
+  panel.prompt = many ? 'Add' : 'Choose';
+  panel.canChooseDirectories = !images;
+  panel.canChooseFiles = images;
+  panel.allowsMultipleSelection = many;
+  if (images) panel.allowedFileTypes = $(['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif']);
+  panel.canCreateDirectories = false;
+  panel.treatsFilePackagesAsDirectories = false;
+  application.activateIgnoringOtherApps(true);
+  const accepted = panel.runModal === $.NSModalResponseOK;
+  const paths = accepted ? ObjC.unwrap(panel.URLs).map((url) => ObjC.unwrap(url.path)) : null;
+  if (previous) previous.activateWithOptions($.NSApplicationActivateIgnoringOtherApps);
+  return JSON.stringify(many ? { paths } : { path: paths ? paths[0] : null });
+}

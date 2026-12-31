@@ -10,7 +10,7 @@ import { checkNotes } from './notes-check.mjs';
 import { checkActivity } from './activity-check.mjs';
 import { chromium } from '@playwright/test';
 import { createServer } from '../src/server.js';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, utimes } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
@@ -22,6 +22,8 @@ const fixture = createServer({ appRoot, paths: { collections: root, inbox: path.
 await fixture.ready;
 const folder = path.join(root, 'source'); await mkdir(folder);
 await Promise.all(Array.from({ length: 9 }, (_, i) => sharp({ create: { width: 900 + i * 90, height: 750 + (i % 3) * 360, channels: 3, background: `hsl(${i * 40}, 60%, 55%)` } }).png().toFile(path.join(folder, `image-${i}.png`))));
+// Search reads dates too, so on the 31st an image called 3 would be all of them.
+await Promise.all(Array.from({ length: 9 }, (_, i) => utimes(path.join(folder, `image-${i}.png`), new Date('2026-02-14'), new Date('2026-02-14'))));
 const source = await fixture.sources.add(folder); await fixture.sources.scan(source.id); await fixture.sources.pause(source.id, true);
 const server = fixture.app.listen(0, '127.0.0.1'); await new Promise((resolve) => server.once('listening', resolve));
 const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
@@ -29,7 +31,6 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } }); page.setDefaultTimeout(10000);
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}`); await page.waitForFunction(() => window.App?.state.images.length === 9);
-  if (await page.locator('#welcome').evaluate((el) => el.open)) { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('#welcome').open); }
   await page.evaluate(async () => { await Api.createCollection('Moodboard', [App.visibleIds()[0]]); await App.refresh(); });
   await checkPanels(page, fixture.store);
   await checkTray(page, fixture.store);

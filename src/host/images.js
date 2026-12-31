@@ -17,6 +17,9 @@ export function createImageAdapter({ timeoutMs = 30000, concurrency = 2, maxPixe
   // A smaller JPEG of any image, without its camera details.
   const copy = (input, output) => run({ copy: input, output, maxPixels });
 
+  // The whole picture as a JPEG, for what cannot be shown as it is.
+  const view = (input, output) => run({ view: input, output, maxPixels });
+
   async function run(payload) {
     if (active >= concurrency) await new Promise((resolve) => waiting.push(resolve));
     else active++;
@@ -42,5 +45,5 @@ export function createImageAdapter({ timeoutMs = 30000, concurrency = 2, maxPixe
       });
     } finally { const next = waiting.shift(); if (next) next(); else active--; }
   }
-  return { derive, analyze, copy, version: 'sharp-library-v1' };
+  return { derive, analyze, copy, view, version: 'sharp-library-v1' };
 }

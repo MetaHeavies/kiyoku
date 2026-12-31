@@ -3,12 +3,14 @@
 // runs beside the other browser checks.
 import { chromium } from '@playwright/test';
 import { createServer } from '../src/server.js';
-import { copyFile, mkdtemp, mkdir, readFile, realpath, rm, unlink } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
 
+const now = new Map(); // where macOS says a file with some number is
+let following = null;  // holds that answer back
 const appRoot = path.resolve(import.meta.dirname, '..');
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'kiyoku-missing-browser-')));
 const [pictures, archive, empty] = ['Pictures', 'Archive', 'Empty'].map((name) => path.join(root, name));
@@ -19,7 +21,7 @@ const paint = (file, seed) => {
 };
 await Promise.all([...Array.from({ length: 6 }, (_, i) => paint(path.join(pictures, `image-${i}.png`), i)), paint(path.join(archive, 'stranger.png'), 11)]);
 let choice = archive;
-const fixture = createServer({ appRoot, paths: { collections: root, inbox: path.join(root, 'Inbox'), home: path.join(root, 'home') }, loadConfig: () => ({ collection: 'test' }), saveSettings() {}, chooseFolder: async () => choice });
+const fixture = createServer({ appRoot, paths: { collections: root, inbox: path.join(root, 'Inbox'), home: path.join(root, 'home') }, loadConfig: () => ({ collection: 'test' }), saveSettings() {}, chooseFolder: async () => choice, whereNow: async (refs) => { await following; return refs.map(({ ino }) => now.get(String(ino)) ?? null); } });
 await fixture.ready;
 const { sources, store } = fixture;
 const source = await sources.add(pictures); await sources.scan(source.id);
@@ -89,19 +91,30 @@ try {
   await page.locator('.toast').filter({ hasText: '1 image removed' }).getByRole('button', { name: 'Undo' }).click(); await page.waitForFunction(() => App.state.images.length === 7);
   await act('Remove from library'); await gone();
 
+  // Moved on this Mac: Kiyoku follows by itself, says so, and asks once about
+  // the rest of that folder. It does not ask where the files went meanwhile.
+  const shift = async (name, folder) => { const from = path.join(pictures, name), to = path.join(root, folder, name); await mkdir(path.dirname(to), { recursive: true }); const { ino } = await stat(from); await rename(from, to); now.set(String(ino), to); };
+  await mkdir(path.join(root, 'New')); await paint(path.join(root, 'New', 'other.png'), 21); let release; following = new Promise((resolve) => { release = resolve; });
+  await paint(path.join(pictures, 'later-1.png'), 31); await paint(path.join(pictures, 'later-2.png'), 32); await sources.scan(source.id); await page.waitForFunction(() => App.state.images.length === 8);
+  await shift('later-1.png', 'New'); await settle(); await page.waitForFunction(() => App.state.following && document.querySelector('.tile--missing')); await page.waitForTimeout(300); assert.equal(await dialog.isVisible(), false, 'it is still looking'); release();
+  await page.getByText('1 image moved to New', { exact: true }).last().waitFor(); await heading('Also add the other images in New?'); await page.waitForTimeout(350); await shot('also');
+  await press('Not now'); await dialog.waitFor({ state: 'hidden' }); await page.reload(); await page.waitForFunction(() => window.App?.state.images.length === 8); await page.waitForTimeout(500); assert.equal(await dialog.isVisible(), false, 'asked once');
+  await mkdir(path.join(root, 'Newer')); await paint(path.join(root, 'Newer', 'another.png'), 22); await shift('later-2.png', 'Newer'); await settle();
+  await heading('Also add the other images in Newer?'); await press('Add'); await page.waitForFunction(() => App.state.images.length === 9); await dialog.waitFor({ state: 'hidden' });
+
   // A window left open while Kiyoku changed loads itself again, but not while
   // someone is typing in it.
   const old = () => page.evaluate(() => window.old === true);
   await page.evaluate(() => { window.old = true; }); await page.locator('#search-input').fill('harbour');
   fixture.events.broadcast('build', 'another'); await page.waitForTimeout(400); assert.ok(await old(), 'it waits for the typing');
   await Promise.all([page.waitForEvent('load'), page.locator('#search-input').blur()]);
-  await page.waitForFunction(() => window.App?.state.images.length === 6); assert.equal(await old(), false);
+  await page.waitForFunction(() => window.App?.state.images.length === 9); assert.equal(await old(), false);
   await page.evaluate(() => { window.old = true; }); await page.waitForTimeout(400); assert.ok(await old(), 'and only once');
   await Promise.all([page.waitForEvent('load'), fixture.events.broadcast('build', 'another')]); assert.equal(await old(), false);
 
   // The library panel is filled even when its script is the last to arrive.
   await page.route('**/js/sidebar.js', async (route) => { await new Promise((resolve) => setTimeout(resolve, 800)); await route.continue(); });
-  await page.reload(); await page.waitForFunction(() => window.Sidebar && window.App.state.images.length === 6); await page.waitForTimeout(400);
+  await page.reload(); await page.waitForFunction(() => window.Sidebar && window.App.state.images.length === 9); await page.waitForTimeout(400);
   assert.equal(await page.locator('#library-views .panel__row').count(), 3, 'the panel has its rows');
   assert.deepEqual(errors, []);
   console.log('Missing file checks passed.');

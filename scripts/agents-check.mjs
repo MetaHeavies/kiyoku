@@ -91,7 +91,6 @@ try {
   const page = await context.newPage(); page.setDefaultTimeout(8000);
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(url); await page.waitForFunction(() => window.App?.state.images.length === 2);
-  if (await page.locator('#welcome').evaluate((el) => el.open)) { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('#welcome').open); }
   await checkSwitch(page);
   await checkBrief(page);
   assert.deepEqual(errors, []); console.log('Agent checks passed: the switch, its address, and briefs.');

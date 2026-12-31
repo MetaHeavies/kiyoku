@@ -19,6 +19,7 @@ const DEFAULTS = {
   notes: {},
   collections: [],
   sources: [],
+  copies: {},
   runs: [],
   cleanup: [],
   meta: { costUsd: 0 },

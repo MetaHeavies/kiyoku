@@ -2,7 +2,7 @@ import express from 'express';
 import multer from 'multer';
 import path from 'node:path';
 import { mkdtempSync, readFileSync, constants } from 'node:fs';
-import { stat, unlink, rm, mkdir, realpath, copyFile } from 'node:fs/promises';
+import { stat, unlink, rm, mkdir, mkdtemp, readFile, realpath, copyFile } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { Store } from './store.js';
 import { createEvents } from './events.js';
@@ -11,9 +11,12 @@ import { suggestions } from './similar.js';
 import { rememberDuplicates } from './duplicates.js';
 import { createSettings } from './settings.js';
 import { createImageAdapter } from './host/images.js';
+import { readWhole } from './host/filesystem.js';
 import { AssetRepository } from './assets.js';
 import { Sources } from './sources.js';
 import { createMissing } from './missing.js';
+import { createFinder } from './find-images.js';
+import { createFollower } from './follow.js';
 import { ValidationError } from './errors.js';
 import { createAccess } from './access.js';
 import { createReader } from './read.js';
@@ -31,6 +34,8 @@ export function createServer(host) {
   const assets = new AssetRepository(store, { ...host, access, images }, events);
   const sources = new Sources(store, assets, events);
   const missing = createMissing({ store, assets, sources, broadcast: events.broadcast });
+  const finder = createFinder({ store, sources, host, broadcast: events.broadcast });
+  const follower = createFollower({ store, sources, missing, host, broadcast: events.broadcast });
   // Optional features live outside the core and arrive through the host.
   const ai = host.ai?.({ host, config, store, assets, events }) ?? null;
   const settings = createSettings(host, config, ai?.settings);
@@ -41,8 +46,8 @@ export function createServer(host) {
   const uploadDir = mkdtempSync(path.join(tmpdir(), 'kiyoku-upload-'));
   const upload = multer({ dest: uploadDir, limits: { fileSize: 100 * 1024 * 1024, files: 500, fields: 0, parts: 500 } });
   let maintenance;
-  const ready = (async () => { await assets.ready(); await sources.ready(); maintenance = assets.backfill().then(() => assets.backfillHashes()); ai?.ready(); reader.nudge(); })();
-  events.subscribe((type) => { if (['library:changed', 'sources:changed', 'image:added'].includes(type)) reader.nudge(); });
+  const ready = (async () => { await assets.ready(); await sources.ready(); maintenance = assets.backfill().then(() => assets.backfillHashes()); ai?.ready(); reader.nudge(); follower.nudge(); })();
+  events.subscribe((type) => { if (['library:changed', 'sources:changed', 'image:added'].includes(type)) reader.nudge(); if (type === 'library:changed') follower.nudge(); });
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -61,7 +66,7 @@ export function createServer(host) {
   app.use((req, res, next) => ready.then(() => next(), next));
   const known = (id) => { const image = store.images.find((image) => image.id === id); if (!image) { const error = new Error('Unknown asset.'); error.status = 404; throw error; } return image; };
   const version = JSON.parse(readFileSync(path.join(host.appRoot, 'package.json'), 'utf8')).version;
-  const capabilities = { ...host.capabilities, folderPicker: typeof host.chooseFolder === 'function', folderPermission: Boolean(host.folderCheck), localVision: Boolean(host.recognise), sources: true, localLibrary: true, manualTags: true, metadata: true, color: true, intelligence: Boolean(ai) };
+  const capabilities = { ...host.capabilities, folderPicker: typeof host.chooseFolder === 'function', folderPermission: Boolean(host.folderCheck), localVision: Boolean(host.recognise), findImages: Boolean(host.index), sources: true, localLibrary: true, manualTags: true, metadata: true, color: true, intelligence: Boolean(ai) };
   // The page asks for this after every change, so what it never uses, such as
   // the hashes and how each part was made, stays here.
   const forPage = ({ localAnalysis, provenance, sourceSignature, fileKey, contentHistory, thumbnail, stages, metadata, ...image }) => ({
@@ -75,9 +80,8 @@ export function createServer(host) {
     colors: Object.fromEntries(store.images.filter((image) => image.localAnalysis?.color).map((image) => [image.id, image.localAnalysis.color])),
     library: { capabilities, sources: store.cache.sources, indexed: store.images.length, dataPath: store.root },
     version,
-    // First run: the welcome walkthrough shows until it is finished or
-    // skipped, and never for a library that already has folders.
-    onboarded: Boolean(store.meta.onboarded) || store.cache.sources.some((source) => source.status !== 'removed'),
+    // Kiyoku is still looking for files that moved, so it is too soon to ask.
+    following: follower.looking(),
     readings: Object.fromEntries(Object.entries(store.cache.readings).filter(([, entry]) => entry.text || entry.tags.length).map(([id, { text, tags, off = [] }]) => [id, { text, tags: tags.filter((name) => !off.includes(name)) }])),
     reading: reader.snapshot(),
     ...ai?.state(),
@@ -92,14 +96,28 @@ export function createServer(host) {
     res.json(nearDuplicates(items, maxDistance !== undefined ? { maxDistance } : {}));
   }));
   app.get('/api/events', events.sseHandler);
+  // Browsers cannot all show a HEIC file, so it goes out as a JPEG that is
+  // made for this answer and deleted before it is sent.
+  async function asJpeg(file) {
+    const folder = await mkdtemp(path.join(tmpdir(), 'kiyoku-view-')), output = path.join(folder, 'view.jpg');
+    try { await images.view(file, output); return await readFile(output); } finally { await rm(folder, { recursive: true, force: true }); }
+  }
   async function sendAsset(req, res, image, kind) {
-    const file = kind === 'original' ? await assets.openFile(image.id, () => !res.destroyed) : await assets.assetFile(image.id, kind);
+    const original = kind === 'original', far = original && assets.isNetwork(image);
+    const file = original ? await assets.openFile(image.id) : await assets.assetFile(image.id, kind);
     if (res.destroyed) return;
     if (!file) return res.status(404).end();
+    const type = kind === 'thumbnail' && image.thumbnail ? 'webp' : image.metadata?.format === 'jpeg' ? 'jpg' : image.metadata?.format;
+    const work = original && type === 'heic' ? () => asJpeg(file) : far ? () => readWhole(file) : null;
+    if (work) {
+      // Read whole and sent from memory, so nothing of it stays on this Mac.
+      const bytes = await (far ? assets.lane.run(work, () => !res.destroyed) : work()).catch(() => null);
+      if (res.destroyed) return;
+      return bytes ? res.set('Cache-Control', 'no-store').type(type === 'heic' ? 'jpg' : type).send(bytes) : res.status(404).end();
+    }
     try { await stat(file); } catch { return res.status(404).end(); }
     res.set('Cache-Control', 'private, no-cache');
-    if (kind === 'thumbnail' && image.thumbnail) res.type('webp');
-    else if (image.metadata?.format) res.type(image.metadata.format === 'jpeg' ? 'jpg' : image.metadata.format);
+    if (type) res.type(type);
     res.sendFile(file);
   }
   app.get('/api/assets/:id/:kind', route(async (req, res) => {
@@ -119,40 +137,47 @@ export function createServer(host) {
     const result = settings.update(req.body); ai?.settingsChanged(); if (req.body.readOnMac !== undefined) reader.switched(); broadcast('settings:changed'); res.json(result);
   }));
   app.get('/api/sources', (req, res) => res.json({ sources: store.cache.sources }));
-  // The usual places images collect, offered on first run. Only folders that
-  // exist and are not already in the library; nothing inside them is read.
-  const SUGGESTED = [['Pictures'], ['Desktop', 'Screenshots'], ['Desktop'], ['Downloads']];
-  app.get('/api/folders/suggested', route(async (req, res) => {
-    const home = host.paths.home ?? homedir();
-    const added = new Set(store.cache.sources.filter((source) => source.status !== 'removed').map((source) => source.path));
-    const folders = [];
-    for (const parts of SUGGESTED) {
-      const folder = path.join(home, ...parts);
-      try {
-        const real = await realpath(folder);
-        if ((await stat(real)).isDirectory()) folders.push({ path: real, name: parts.join(' / '), added: added.has(real) });
-      } catch { /* not on this computer */ }
-    }
-    res.json({ folders });
+  // Where the images on this computer are. Nothing is opened to find out.
+  app.get('/api/folders/found', route(async (req, res) => res.json(await finder.find())));
+  // Several folders at once. An outer one goes first, so it holds the inner one's images.
+  app.post('/api/sources/many', route(async (req, res) => {
+    const { paths } = req.body;
+    if (!Array.isArray(paths) || !paths.length || paths.length > 50 || paths.some((place) => typeof place !== 'string')) throw new ValidationError('Choose at least one folder.');
+    let added = 0; const errors = [];
+    for (const place of [...paths].sort((a, b) => a.length - b.length)) try { await sources.add(place); added++; } catch (error) { errors.push({ path: place, error: error.message }); }
+    res.json({ added, errors });
   }));
-  app.post('/api/onboarding/done', route((req, res) => {
-    store.transaction(() => { store.meta.onboarded = true; store._save('meta'); });
-    res.json({ ok: true });
-  }));
-  // The system's own window for choosing a folder; `use` answers with the choice.
-  const choosing = (use) => route(async (req, res) => {
-    if (!host.chooseFolder) return res.status(501).json({ error: 'Folder selection is not available on this host.' });
-    if (folderSelections.size) return res.status(409).json({ error: 'A folder selection window is already open. Select a folder or cancel to continue.' });
+  // The system's own window for choosing; `use` answers with the choice.
+  const choosing = (use, options = {}) => route(async (req, res) => {
+    if (!host.chooseFolder) return res.status(501).json({ error: 'There is no window for choosing on this computer.' });
+    if (folderSelections.size) return res.status(409).json({ error: 'A window for choosing is already open. Choose something there, or cancel.' });
     const controller = new AbortController(); folderSelections.add(controller);
     const abort = () => { if (!res.writableEnded) controller.abort(); };
     res.once('close', abort);
     try {
-      const selected = await host.chooseFolder({ signal: controller.signal });
+      const selected = await host.chooseFolder({ ...options, signal: controller.signal });
+      folderSelections.delete(controller); // closed, so another may open
       if (controller.signal.aborted) return;
       if (!selected) return res.json({ cancelled: true });
       res.json({ ...await use(selected), cancelled: false });
     } finally { res.off('close', abort); folderSelections.delete(controller); }
   });
+  // Several folders, which are watched from then on, or single images. All of
+  // them stay where they are.
+  app.post('/api/add/folders', choosing(async (selected) => {
+    const folders = [], errors = [];
+    for (const place of [selected].flat().sort((a, b) => a.length - b.length)) {
+      try { folders.push(await sources.addNow(place)); } catch (error) { errors.push({ name: path.basename(place), error: error.message }); }
+    }
+    return { folders, errors };
+  }, { many: 'folders' }));
+  app.post('/api/add/images', choosing(async (selected) => {
+    const images = [selected].flat(); let already;
+    const told = (done) => broadcast('sources:adding', { id: 'files', done, total: images.length });
+    told(0);
+    try { const result = await sources.addFiles(images, { told }); already = result.already; return result; }
+    finally { broadcast('sources:adding', { id: 'files', finished: true, already }); }
+  }, { many: 'images' }));
   app.post('/api/sources/choose', choosing((selected) => sources.addNow(selected)));
   // Images whose file has moved: look in a folder, then reconnect what is there.
   app.post('/api/missing/choose', choosing(async (selected) => ({ path: selected })));
@@ -172,6 +197,8 @@ export function createServer(host) {
     sources.retry(req.params.id).catch(() => {}); res.status(202).json({ ok: true });
   }));
   app.post('/api/sources/:id/all', route(async (req, res) => { await sources.includeAll(req.params.id); res.json({ ok: true }); }));
+  // The answer to whether the other images in a folder should come in too.
+  app.post('/api/sources/:id/asked', route((req, res) => { if (!sources.get(req.params.id)) throw new ValidationError('Unknown source.'); sources.update(req.params.id, { ask: undefined }); res.json({ ok: true }); }));
   app.post('/api/sources/privacy', route(async (req, res) => {
     if (!host.openPrivacySettings) return res.status(501).json({ error: 'Not available on this computer.' });
     await host.openPrivacySettings(); res.json({ ok: true });
@@ -210,22 +237,24 @@ export function createServer(host) {
     req.on('data', (chunk) => { bytes += chunk.length; if (bytes > 1024 ** 3) req.destroy(new Error('Upload request exceeds 1 GiB.')); });
     upload.array('images', 500)(req, res, next);
   }, route(async (req, res) => {
-    const added = [], errors = [];
+    const added = [], errors = []; let already = 0;
     try {
       if ((req.files ?? []).reduce((total, file) => total + file.size, 0) > 1024 ** 3) { const error = new Error('An upload request must be at most 1 GiB.'); error.status = 413; throw error; }
       const source = await inboxSource();
       for (const file of req.files ?? []) {
         try {
+          // Looked up before it is saved, so the Inbox gets no second copy.
+          if (store.findByHash(await sources.hash(file.path))?.availability === 'available') { already++; continue; }
           const destination = await placeInInbox(file.path, file.originalname, source.path);
           sources.welcome(source.id, destination);
           const result = await assets.ingest(destination, { source, originalName: path.basename(destination) });
           added.push(result.image);
         } catch (error) { errors.push({ name: file.originalname, error: error.message }); }
-        broadcast('sources:adding', { id: 'upload', done: added.length + errors.length, total: req.files.length });
+        finally { broadcast('sources:adding', { id: 'upload', done: added.length + errors.length + already, total: req.files.length }); }
       }
       broadcast('library:changed');
-      res.json({ added, errors, inbox: source.path });
-    } finally { broadcast('sources:adding', { id: 'upload', finished: true }); await Promise.all((req.files ?? []).map((file) => unlink(file.path).catch(() => {}))); }
+      res.json({ added, already, errors, inbox: source.path });
+    } finally { broadcast('sources:adding', { id: 'upload', finished: true, already }); await Promise.all((req.files ?? []).map((file) => unlink(file.path).catch(() => {}))); }
   }));
   app.post('/api/images/:id/labels', route((req, res) => { const labels = store.setLabels(req.params.id, req.body.labels); broadcast('library:changed'); res.json({ labels }); }));
   app.post('/api/collections', route((req, res) => res.json({ collection: makeCollection(req.body.name, req.body.imageIds) })));
@@ -321,6 +350,6 @@ export function createServer(host) {
     const status = error instanceof multer.MulterError ? 413 : error.status ?? (error.code === 'ENOENT' ? 404 : error.code === 'EACCES' ? 403 : 400);
     res.status(status).json({ error: error instanceof multer.MulterError ? 'Upload limit exceeded. Use at most 500 images, 100 MiB each.' : error.message, details: error.details });
   });
-  async function close() { for (const controller of folderSelections) controller.abort(); assets.stopping = true; await ready; await missing.close(); await sources.close(); await maintenance; await reader.close(); await ai?.close(); await assets.tail; events.close(); await rm(uploadDir, { recursive: true, force: true }); }
-  return { app, store, config, ready, assets, sources, missing, reader, access, events, settings, agents, ai, close };
+  async function close() { for (const controller of folderSelections) controller.abort(); assets.stopping = true; await ready; const following = follower.close(); await missing.close(); await sources.close(); await following; await maintenance; await reader.close(); await ai?.close(); await assets.tail; events.close(); await rm(uploadDir, { recursive: true, force: true }); }
+  return { app, store, config, ready, assets, sources, missing, follower, reader, access, events, settings, agents, ai, close };
 }

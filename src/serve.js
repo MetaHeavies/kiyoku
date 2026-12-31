@@ -6,7 +6,7 @@ export function serve(host) {
   const port = process.env.PORT ?? 3000;
   const server = runtime.app.listen(port, '127.0.0.1', () => {
     console.log(`kiyoku running at http://localhost:${port}`);
-    console.log('Add a folder from the + button to start.');
+    console.log('Choose Add to start.');
   });
   let stopping = false;
   async function stop() {

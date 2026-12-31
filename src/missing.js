@@ -5,6 +5,7 @@ import { IMAGE_EXTENSIONS, inside } from './assets.js';
 import { ValidationError } from './errors.js';
 import { FOUND, prefer } from './sources.js';
 import { crowd } from './crowd.js';
+import { passedOver } from './rules.js';
 import { MAX_COLOUR, MIN_SPREAD, colourDistance, hamming } from './duplicates.js';
 
 const PLACE = ['sourceId', 'sourcePath', 'sourceSignature', 'fileKey', 'originalName', 'availability', 'missing', 'missingSince', 'missingAsked'];
@@ -18,25 +19,29 @@ const STOPPED = Symbol('stopped');
 // reconnects them. Looking changes nothing, and reconnecting can be undone.
 export function createMissing({ store, assets, sources, broadcast = () => {} }) {
   const { fs } = sources;
-  let job = null; // the look that is running: { stopped, stop, done }
+  let job = null; // the look that is running: { stopped, stop, done, aside }
   let report = null; // what the last look found
   let last = null; // how to undo the last reconnection
   let previews = null; // pictures of lookalikes, until the next look
 
   const lost = () => store.images.filter((image) => image.missing && image.ownership === 'referenced');
+  // The ones Kiyoku may look for by itself.
+  const astray = () => lost().filter((image) => !image.missingKept);
   const live = (source) => source.status !== 'removed';
   const connected = async (place) => !sources.away(place, await sources.drives(place));
   async function forget() { report = null; if (previews) await rm(previews, { recursive: true, force: true }); previews = null; }
 
-  // One look at a time. Stopping one leaves everything as it was.
-  async function look(work) {
+  // One look at a time. Stopping one leaves everything as it was. One that
+  // nobody asked for, `aside`, says nothing and makes way for one by hand.
+  async function look(work, aside = false) {
+    while (job?.aside && !aside) { job.stop(); await job?.done.catch(() => {}); }
     if (job) throw Object.assign(new Error('Kiyoku is already looking for files.'), { status: 409 });
     let stop; const stopped = new Promise((resolve, reject) => { stop = () => { current.stopped = true; reject(STOPPED); }; });
     stopped.catch(() => {});
-    const current = { stopped: false, stop: () => stop(), said: 0 };
+    const current = { stopped: false, stop: () => stop(), said: 0, aside };
     current.check = () => { if (current.stopped) throw STOPPED; };
     current.orStop = (promise) => Promise.race([promise, stopped]);
-    current.say = (progress) => { if (Date.now() - current.said > 200) { current.said = Date.now(); broadcast('missing:progress', progress); } };
+    current.say = (progress) => { if (!aside && Date.now() - current.said > 200) { current.said = Date.now(); broadcast('missing:progress', progress); } };
     job = current;
     current.done = (async () => {
       try { return await work(current); }
@@ -46,9 +51,6 @@ export function createMissing({ store, assets, sources, broadcast = () => {} }) 
     return current.done;
   }
 
-  // Folders that never hold someone's own pictures, and can hold thousands of
-  // files: what is hidden, code packages, and what apps keep for themselves.
-  const pointless = (place) => { const name = path.basename(place); return name.startsWith('.') || name === 'node_modules' || /\.(app|photoslibrary)$/i.test(name) || /\/Users\/[^/]+\/Library$/.test(place); };
   // Likely places come first: files with a missing image's name, then folders
   // called what the old ones were ("Screenshots"), then what those were in
   // ("Desktop"), then the rest. Files with other names wait until last.
@@ -77,7 +79,8 @@ export function createMissing({ store, assets, sources, broadcast = () => {} }) 
     const files = [], own = assets.canonicalRoot ?? store.root, need = new Map(); let folders = 0, found = 0, partial = false;
     for (const image of wanted) { const key = stampOf(image); need.set(key, (need.get(key) ?? 0) + 1); }
     const left = byLikelihood(wanted); left.push({ folder: directory });
-    const enough = () => { if (found === wanted.length && left.folders) { partial = true; left.clear(); } };
+    // Out of time, it goes on with the files it has.
+    const enough = () => { if ((run.late || found === wanted.length) && left.folders) { partial = true; left.clear(); } };
     await run.orStop(crowd(left, async ({ folder, file, near }) => {
       run.check();
       if (file) {
@@ -94,7 +97,7 @@ export function createMissing({ store, assets, sources, broadcast = () => {} }) 
         for (const entry of entries) {
           const place = path.join(folder, entry.name);
           if (entry.isSymbolicLink() || inside(own, place)) continue;
-          if (entry.isDirectory()) { if (!pointless(place)) left.push({ folder: place }, near); }
+          if (entry.isDirectory()) { if (!passedOver(place)) left.push({ folder: place }, near); }
           else if (entry.isFile() && IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) left.push({ file: place });
         }
       }
@@ -110,92 +113,128 @@ export function createMissing({ store, assets, sources, broadcast = () => {} }) 
   const seen = (file, info) => ({ file, size: info.size, signature: `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`, fileKey: `${info.dev}:${info.ino}` });
   const listed = () => new Map(store.images.filter((image) => store.cache.sources.some((source) => source.id === image.sourceId && live(source))).map((image) => [image.sourcePath, image]));
 
+  // The missing images whose files are in a folder.
+  async function matchesIn(directory, run) {
+    const known = listed(), wanted = lost(), { files, partial } = await filesIn(directory, run, wanted, known);
+    const sizes = new Set(wanted.map((image) => image.sizeBytes)), byHash = new Map(), stamps = new Map();
+    for (const image of wanted) { const key = stampOf(image); stamps.set(key, stamps.has(key) && stamps.get(key) !== image.hash ? null : image.hash); }
+    const alike = files.filter(({ size }) => sizes.has(size)), hashes = new Map(), unsure = [];
+    for (const entry of alike) {
+      const own = known.get(entry.file), hash = own?.availability === 'available' ? own.hash : stamps.get(stamp(entry.file, entry.size, entry.signature));
+      if (hash) hashes.set(entry, hash); else unsure.push(entry);
+    }
+    const total = unsure.length; let compared = 0;
+    await run.orStop(crowd(unsure, async (entry) => {
+      run.check(); if (run.late) return;
+      hashes.set(entry, await sources.hash(entry.file).catch(() => null));
+      run.say({ compared: ++compared, total });
+    }, 4));
+    for (const entry of alike) { const hash = hashes.get(entry); if (hash) byHash.set(hash, [...(byHash.get(hash) ?? []), entry]); }
+    run.check();
+    if (!await connected(directory)) throw new Error(DISCONNECTED);
+    const matches = [], pools = new Map();
+    for (const image of wanted.sort((a, b) => a.addedAt.localeCompare(b.addedAt))) {
+      const all = byHash.get(image.hash); if (!all) continue;
+      const pool = pools.get(image.hash) ?? [...all]; pools.set(image.hash, pool);
+      // More missing copies than files: the last ones share a file, and so an entry.
+      const order = prefer(image), [entry] = (pool.length ? pool : all).toSorted((a, b) => order(a.file, b.file));
+      if (pool.length) pool.splice(pool.indexOf(entry), 1);
+      matches.push({ imageId: image.id, ...entry });
+    }
+    const used = new Set(matches.map((match) => match.file));
+    const others = files.filter((entry) => !used.has(entry.file) && !known.has(entry.file));
+    return { matches: matches.map((match) => ({ ...match, directory })), others, partial, missing: wanted.length };
+  }
   async function find(value) {
     const directory = await sources.folderAt(value);
     return look(async (run) => {
       await forget();
       if (await run.orStop(assets.access.ask(directory)) === 'refused') throw new ValidationError('macOS is not letting Kiyoku read this folder. Allow it in System Settings, then try again.');
-      const known = listed(), wanted = lost(), { files, partial } = await filesIn(directory, run, wanted, known);
-      const sizes = new Set(wanted.map((image) => image.sizeBytes)), byHash = new Map(), stamps = new Map();
-      for (const image of wanted) { const key = stampOf(image); stamps.set(key, stamps.has(key) && stamps.get(key) !== image.hash ? null : image.hash); }
-      const alike = files.filter(({ size }) => sizes.has(size)), hashes = new Map(), unsure = [];
-      for (const entry of alike) {
-        const own = known.get(entry.file), hash = own?.availability === 'available' ? own.hash : stamps.get(stamp(entry.file, entry.size, entry.signature));
-        if (hash) hashes.set(entry, hash); else unsure.push(entry);
-      }
-      const total = unsure.length; let compared = 0;
-      await run.orStop(crowd(unsure, async (entry) => {
-        run.check(); hashes.set(entry, await sources.hash(entry.file).catch(() => null));
-        run.say({ compared: ++compared, total });
-      }, 4));
-      for (const entry of alike) { const hash = hashes.get(entry); if (hash) byHash.set(hash, [...(byHash.get(hash) ?? []), entry]); }
-      run.check();
-      if (!await connected(directory)) throw new Error(DISCONNECTED);
-      const matches = [], pools = new Map();
-      for (const image of wanted.sort((a, b) => a.addedAt.localeCompare(b.addedAt))) {
-        const all = byHash.get(image.hash); if (!all) continue;
-        const pool = pools.get(image.hash) ?? [...all]; pools.set(image.hash, pool);
-        // More missing copies than files: the last ones share a file, and so an entry.
-        const order = prefer(image), [entry] = (pool.length ? pool : all).toSorted((a, b) => order(a.file, b.file));
-        if (pool.length) pool.splice(pool.indexOf(entry), 1);
-        matches.push({ imageId: image.id, ...entry });
-      }
-      const used = new Set(matches.map((match) => match.file));
-      const others = files.filter((entry) => !used.has(entry.file) && !known.has(entry.file));
+      const { matches, others, partial, missing } = await matchesIn(directory, run);
       report = { directory, matches, others, pairs: [], homeId: null };
-      return { path: directory, name: path.basename(directory), found: matches.length, missing: wanted.length, others: partial ? 0 : others.length };
+      return { path: directory, name: path.basename(directory), found: matches.length, missing, others: partial ? 0 : others.length };
     });
+  }
+  // The same without anyone asking, with what it found in the time it had.
+  // Null when someone is looking by hand, who goes first.
+  async function lookIn(directory, ms) {
+    if (job) return null;
+    const looking = look(async (run) => {
+      if (await run.orStop(assets.access.soon(directory, directory, ms)) !== 'ready') return [];
+      return (await matchesIn(directory, run)).matches;
+    }, true);
+    const mine = job, late = setTimeout(() => { mine.late = true; }, ms);
+    try { const found = await looking; return Array.isArray(found) ? found : null; } finally { clearTimeout(late); }
   }
 
   // The folder in the library that a found file belongs to. Without one, the
-  // folder that was looked in joins, for these images only unless `all`.
-  function homeOf(file, all = false) {
+  // folder it was found through joins, for these images only unless `all`.
+  function homeOf({ file, directory, ask = false }, all = false) {
     const [home] = store.cache.sources.filter((source) => live(source) && inside(source.path, file)).sort((a, b) => b.path.length - a.path.length);
-    if (home) { home.excludedPaths = (home.excludedPaths ?? []).filter((entry) => entry !== file); return home; }
-    const { directory } = report;
-    const made = { id: randomUUID(), path: directory, name: path.basename(directory), paused: false, status: 'ready', excludedPaths: [], errors: [], createdAt: new Date().toISOString(), ...(all ? {} : { only: 'known' }) };
-    store.cache.sources.push(made); report.homeId = made.id;
-    return made;
+    if (home) { home.excludedPaths = (home.excludedPaths ?? []).filter((entry) => entry !== file); return { home }; }
+    const made = { id: randomUUID(), path: directory, name: path.basename(directory), paused: false, status: 'ready', excludedPaths: [], errors: [], createdAt: new Date().toISOString(), ...(all ? {} : { only: 'known' }), ...(ask ? { ask: true } : {}) };
+    store.cache.sources.push(made);
+    return { home: made, made: made.id };
   }
   const current = () => { if (!report) throw new ValidationError('Look for the files first.'); return report; };
 
+  // Gives images their files again. Answers how to undo that, and which
+  // folders joined for it.
+  async function apply(matches, all = false, merge = true) {
+    const still = [], homes = []; let count = 0;
+    for (const directory of new Set(matches.map((match) => match.directory))) if (!await connected(directory)) throw new Error(DISCONNECTED);
+    for (const match of matches) { const info = await fs.stat(match.file).catch(() => null); if (info && seen(match.file, info).signature === match.signature) still.push(match); }
+    const undo = { places: new Map(), joined: new Map(), collections: [], homeId: null };
+    const remember = (image) => { if (!undo.places.has(image.id)) undo.places.set(image.id, structuredClone(image)); };
+    const joins = (image) => { remember(image); undo.joined.set(image.id, structuredClone(Object.fromEntries(DETAILS.map((key) => [key, store.cache[key][image.id]])))); };
+    undo.collections = structuredClone(store.collections);
+    store.transaction(() => {
+      const files = listed();
+      for (const match of still) {
+        const { imageId, file, signature, fileKey } = match, image = store.images.find((entry) => entry.id === imageId);
+        if (!image?.missing) continue;
+        const other = files.get(file);
+        if (other && other.id !== imageId) {
+          if (!merge) continue;
+          joins(image); joins(other);
+          files.set(file, store.mergeImages(imageId, other.id));
+        } else {
+          remember(image);
+          const { home, made } = homeOf(match, all); if (made) homes.push(made);
+          Object.assign(image, FOUND, { sourceId: home.id, sourcePath: file, sourceSignature: signature, fileKey, originalName: path.basename(file), availability: 'available' });
+          files.set(file, image);
+        }
+        count++;
+      }
+      store._save('images'); store._save('sources');
+    });
+    return { count, homes, undo };
+  }
+
   async function reconnect({ all = false } = {}) {
-    current(); if (job) throw Object.assign(new Error('Kiyoku is still looking.'), { status: 409 });
+    current(); if (job && !job.aside) throw Object.assign(new Error('Kiyoku is still looking.'), { status: 409 });
     let count = 0;
     await assets.exclusive(async () => {
-      const { directory, matches } = current();
-      if (!await connected(directory)) throw new Error(DISCONNECTED);
-      const still = [];
-      for (const match of matches) { const info = await fs.stat(match.file).catch(() => null); if (info && seen(match.file, info).signature === match.signature) still.push(match); }
-      const undo = { places: new Map(), joined: new Map(), collections: [], homeId: null };
-      const remember = (image) => { if (!undo.places.has(image.id)) undo.places.set(image.id, structuredClone(image)); };
-      const joins = (image) => { remember(image); undo.joined.set(image.id, structuredClone(Object.fromEntries(DETAILS.map((key) => [key, store.cache[key][image.id]])))); };
-      undo.collections = structuredClone(store.collections);
-      store.transaction(() => {
-        const files = listed();
-        for (const { imageId, file, signature, fileKey } of still) {
-          const image = store.images.find((entry) => entry.id === imageId);
-          if (!image?.missing) continue;
-          const other = files.get(file);
-          if (other && other.id !== imageId) {
-            joins(image); joins(other);
-            files.set(file, store.mergeImages(imageId, other.id));
-          } else {
-            remember(image);
-            Object.assign(image, FOUND, { sourceId: homeOf(file, all).id, sourcePath: file, sourceSignature: signature, fileKey, originalName: path.basename(file), availability: 'available' });
-            files.set(file, image);
-          }
-          count++;
-        }
-        store._save('images'); store._save('sources');
-      });
-      undo.homeId = report.homeId; last = undo;
+      const done = await apply(current().matches, all); count = done.count;
+      if (!await connected(report.directory)) throw new Error(DISCONNECTED);
+      report.homeId ??= done.homes[0] ?? null;
+      last = { ...done.undo, homeId: report.homeId };
       report.matches = [];
     });
     broadcast('library:changed'); broadcast('sources:changed');
     const home = report.homeId ?? (all ? store.cache.sources.find((source) => live(source) && source.path === report.directory)?.id : null);
     if (home && all) await sources.includeAll(home); else if (home) sources.scan(home).catch(() => {});
     return { reconnected: count, left: lost().length };
+  }
+  // What Kiyoku found by itself. There is nothing to undo: the files are there,
+  // and two images never become one without someone asking.
+  async function take(matches) {
+    if (job) return { reconnected: 0 };
+    const { count, homes } = await assets.exclusive(() => apply(matches, false, false));
+    if (!count) return { reconnected: 0 };
+    last = null; broadcast('library:changed'); broadcast('sources:changed');
+    for (const id of homes) sources.scan(id).catch(() => {});
+    return { reconnected: count };
   }
 
   async function undo() {
@@ -219,6 +258,7 @@ export function createMissing({ store, assets, sources, broadcast = () => {} }) 
         const before = collections.find((entry) => entry.id === collection.id)?.imageIds ?? [], now = collection.imageIds;
         collection.imageIds = [...before.filter((id) => joined.has(id) || now.includes(id)), ...now.filter((id) => !joined.has(id) && !before.includes(id))];
       }
+      for (const image of store.images) if (places.has(image.id) && image.missing) image.missingKept = true;
       for (const key of ['images', 'collections', ...DETAILS]) store._save(key);
     }));
     if (homeId) await sources.remove(homeId);
@@ -264,8 +304,10 @@ export function createMissing({ store, assets, sources, broadcast = () => {} }) 
   const pairOf = (imageId) => { const pair = report?.pairs.find((entry) => entry.imageId === imageId); if (!pair) throw Object.assign(new Error('Unknown lookalike.'), { status: 404 }); return pair; };
   async function accept(imageId) {
     const { file } = pairOf(imageId); let home;
+    // Its own file turned up while the pair was on screen.
+    if (!store.images.find((image) => image.id === imageId)?.missing) { report.pairs = report.pairs.filter((pair) => pair.imageId !== imageId); return { left: lost().length }; }
     if (!await connected(file)) throw new Error(DISCONNECTED);
-    store.transaction(() => { home = homeOf(file); store._save('sources'); });
+    store.transaction(() => { const joined = homeOf({ file, directory: report.directory }); home = joined.home; report.homeId ??= joined.made ?? null; store._save('sources'); });
     await assets.ingest(file, { source: home, existingId: imageId });
     report.pairs = report.pairs.filter((pair) => pair.imageId !== imageId);
     broadcast('sources:changed');
@@ -278,10 +320,10 @@ export function createMissing({ store, assets, sources, broadcast = () => {} }) 
     store.transaction(() => { for (const image of images) image.missingAsked = true; store._save('images'); });
   }
   return {
-    find, reconnect, undo, lookalikes, accept, asked, unasked: () => unasked().length,
+    find, lookIn, take, astray, reconnect, undo, lookalikes, accept, asked, unasked: () => unasked().length,
     preview: (imageId) => pairOf(imageId).preview,
     remove: () => assets.takeOut(store.images.filter((image) => image.missing).map((image) => image.id)),
-    cancel() { job?.stop(); },
+    cancel() { if (!job?.aside) job?.stop(); },
     async close() { job?.stop(); await job?.done.catch(() => {}); await forget(); },
   };
 }

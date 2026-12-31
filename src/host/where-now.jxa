@@ -1,0 +1,9 @@
+// Every file has a number on its disk that stays when it is moved or renamed.
+// Prints where each of these numbers is now, or null, in the same order.
+ObjC.import('Foundation');
+function run(argv) {
+  return JSON.stringify(JSON.parse(argv[0]).map((ref) => {
+    const place = ObjC.unwrap($.NSURL.fileURLWithPath(ref).URLByResolvingSymlinksInPath.path);
+    return !place || place.startsWith('/.vol/') ? null : place;
+  }));
+}

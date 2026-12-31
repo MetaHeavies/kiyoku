@@ -15,10 +15,12 @@
 
   let looking = false;
   let actions = [];
+  let asking = false; // whether the window asks about files nobody looked for yet
 
   // Every step is a heading, at most a line under it, and what can be done.
   // The first action is the main one.
   function show({ heading, line = '', path = false, others = 0, pair = null, buttons = [] }) {
+    asking = false;
     title.textContent = heading;
     note.textContent = line; note.hidden = !line;
     message.textContent = '';
@@ -154,24 +156,52 @@
   const fresh = () => missing().filter((image) => !image.missingAsked && !asked.has(image.id));
   function ask() {
     const count = fresh().length;
-    if (!count || document.querySelector('dialog[open]')) return;
+    if (!count || App.state.following || document.querySelector('dialog[open]')) return;
     show({
       heading: count === 1 ? '1 image can’t find its file' : `${images(count)} can’t find their files`, line: `Did you move ${count === 1 ? 'it' : 'them'}?`,
       buttons: [{ label: 'Find files', run: pickOrType }, { ...done, label: 'Not now' }],
     });
-    dialog.showModal();
+    asking = true; dialog.showModal();
     title.focus({ preventScroll: true });
   }
+  // Kiyoku found the files by itself, in a folder that is new to the library.
+  // That folder came in for them only, and can bring in the rest.
+  let offered = null;
+  const settled = new Set(); // answered here, while the page still hears otherwise
+  function whereOf({ name, path }) {
+    const [, volumes, drive, ...rest] = path.split('/');
+    return volumes === 'Volumes' && rest.length ? `${name} on ${drive}` : name;
+  }
+  function offer() {
+    const source = (App.state.sources ?? []).find((entry) => entry.ask && entry.only && entry.others && entry.status === 'ready' && !settled.has(entry.id));
+    if (!source || document.querySelector('dialog[open]')) return Boolean(source);
+    offered = source.id;
+    show({
+      heading: `Also add the other images in ${whereOf(source)}?`,
+      buttons: [{ label: 'Add', run: async () => { await Api.post(`/api/sources/${source.id}/all`); dialog.close(); } }, { ...done, label: 'Not now' }],
+    });
+    dialog.showModal(); title.focus({ preventScroll: true });
+    return true;
+  }
+  const next = () => { if (!offer()) ask(); };
   function answered() {
+    // Closing it is an answer too, so it is asked once.
+    if (offered) { settled.add(offered); Api.post(`/api/sources/${offered}/asked`).catch(() => {}); offered = null; return; }
     const all = fresh(); if (!all.length) return;
     for (const image of all) asked.add(image.id);
     Api.post('/api/missing/asked').catch(() => {});
   }
   addEventListener('library:state', () => {
     for (const image of App.state.images) if (!image.missing) asked.delete(image.id);
-    ask();
+    // The files turned up while it was asking.
+    if (asking && dialog.open && !missing().length) dialog.close();
+    next();
   });
-  document.addEventListener('close', (event) => { if (event.target !== dialog) ask(); }, true);
+  document.addEventListener('close', (event) => { if (event.target !== dialog) next(); }, true);
+  App.events.addEventListener('missing:moved', (event) => {
+    const { count, place } = JSON.parse(event.data);
+    Toaster.message(place ? `${images(count)} moved to ${place}` : `${images(count)} moved`);
+  });
   App.events.addEventListener('missing:reconnected', (event) => { Toaster.message(`${images(JSON.parse(event.data).count)} reconnected`); });
 
   $('detail-find').addEventListener('click', find);

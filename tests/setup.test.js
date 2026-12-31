@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import sharp from 'sharp';
 import { createServer } from '../src/server.js';
+import { createFilesystemAdapter } from '../src/host/filesystem.js';
 
 const appRoot = path.resolve(import.meta.dirname, '..');
 async function app(t, { answer = 'ready', inbox, ...extra } = {}) {
@@ -28,7 +29,7 @@ async function app(t, { answer = 'ready', inbox, ...extra } = {}) {
     const res = await fetch(`${origin}/api/upload`, { method: 'POST', body: form }); return { status: res.status, body: await res.json() };
   };
   const state = async () => (await fetch(`${origin}/api/state`)).json();
-  return { ...runtime, mac, home, saved, post, drop, state };
+  return { ...runtime, origin, mac, home, saved, post, drop, state };
 }
 
 test('an Inbox macOS guards is asked about before images go into it', { timeout: 20000 }, async (t) => {
@@ -97,4 +98,15 @@ test('after clearing, a dropped image does not bring the old Inbox back', { time
   await rm(path.join(f.home, 'Desktop', 'Inbox', 'dropped.png'));
   assert.deepEqual((await f.drop()).body.errors, []);
   assert.deepEqual(f.store.images.map((image) => image.originalName), ['dropped.png']);
+});
+
+test('an image on another computer opens from there, and no copy stays', { timeout: 20000 }, async (t) => {
+  let volumes; const real = createFilesystemAdapter();
+  const f = await app(t, { filesystem: { ...real, get volumes() { return volumes; }, drives: async () => [{ path: path.join(volumes, 'Mini'), network: true }] } });
+  volumes = path.join(path.dirname(f.home), 'Volumes'); const place = path.join(volumes, 'Mini', 'Archive'); await mkdir(place, { recursive: true });
+  const bytes = await sharp({ create: { width: 90, height: 60, channels: 3, background: '#36c' } }).png().toBuffer(); await writeFile(path.join(place, 'far.png'), bytes);
+  const source = await f.sources.add(place); await f.sources.scan(source.id); assert.equal(f.sources.get(source.id).network, true);
+  const answer = await fetch(`${f.origin}/api/assets/${f.store.images[0].id}/original`);
+  assert.deepEqual(Buffer.from(await answer.arrayBuffer()), bytes); assert.equal(answer.headers.get('cache-control'), 'no-store');
+  assert.ok(!existsSync(path.join(f.store.root, 'near'))); assert.deepEqual(await readdir(path.join(f.store.root, '.staging')), []);
 });

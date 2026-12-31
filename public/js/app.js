@@ -365,25 +365,9 @@
     dragDepth = 0;
     dropzone.hidden = true;
     if (!bringsFiles(e)) return;
-    const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'));
+    const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/') || /\.hei[cf]$/i.test(f.name));
     if (files.length > 0) await Activity.upload(files);
   });
-
-  // --- adding images ---
-
-  // A folder: the native chooser where the host has one, otherwise Settings,
-  // where a path can be typed.
-  async function addFolder() {
-    Popovers.close(document.getElementById('add-menu'));
-    if (!state.capabilities?.folderPicker) { window.Settings?.open('library'); return; }
-    try {
-      const result = await Api.post('/api/sources/choose');
-      if (!result.cancelled) { Activity.folderAdded(result); await refresh(); }
-    } catch (error) { Activity.fail(error.message); }
-  }
-  document.getElementById('add-folder').addEventListener('click', addFolder);
-  document.getElementById('add-images').addEventListener('click', () => { Popovers.close(document.getElementById('add-menu')); fileInput.click(); });
-  document.getElementById('empty-add-folder').addEventListener('click', addFolder);
 
   // --- server events: the grid settles progressively, image by image ---
 
@@ -401,6 +385,7 @@
 
   const events = Api.listen({
     build: newBuild,
+    'folders:looking': (payload) => Found.looking(payload),
     'sources:adding': (payload) => Activity.adding(payload),
     'image:added': ({ image }) => {
       Activity.arrived(image.id);

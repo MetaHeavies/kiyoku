@@ -21,3 +21,12 @@ test('native chooser abort and errors do not become source paths', async () => {
   await assert.rejects(picker(), (error) => error.status === 503 && !error.message.includes('native details'));
   assert.equal(createFolderPicker({ platform: 'linux' }), null);
 });
+
+test('the same window can take several folders or images at once', async () => {
+  const asked = [];
+  let answer = { paths: ['/Users/example/a.png', '/Users/example/b.png'] };
+  const picker = createFolderPicker({ platform: 'darwin', execute: async (file, args) => { asked.push(args.at(-1)); return { stdout: JSON.stringify(answer) }; } });
+  assert.deepEqual(await picker({ many: 'images' }), answer.paths); assert.equal(asked[0], 'images');
+  answer = { paths: null }; assert.equal(await picker({ many: 'images' }), null);
+  answer = { paths: ['relative.png'] }; await assert.rejects(picker({ many: 'images' }), { status: 503 });
+});
